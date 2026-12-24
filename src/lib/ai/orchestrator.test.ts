@@ -1,3 +1,4 @@
+import type { AiClient, AiDecisionRequest } from "./decision";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createConfig } from "../game/config";
@@ -8,10 +9,8 @@ import { createGame, makePlaceholderPersonas } from "../game/setup";
 import { toPlayerView } from "../game/view";
 import {
   EngineError,
-  type AiClient,
   type AiDecisionKind,
   type AiDecisionPayload,
-  type AiDecisionRequest,
   type AiDecisionResult,
   type GameAction,
   type GameState,
@@ -121,6 +120,48 @@ describe("动作与决策种类的互译", () => {
     expect(() => toGameAction(unknown, 0, { reasoning: "", approve: true })).toThrow(
       EngineError,
     );
+  });
+});
+
+describe("Harness 与对局边界", () => {
+  it("并发投票只发送本座位的配置，开局后修改输入不影响后续请求", async () => {
+    const rng = createRng(21);
+    const { client, seen } = spyClient(rng);
+    const harness = { context: { includePerspective: false } };
+    const seat = { context: { includePersona: false } };
+    const final = await runGame({
+      state: newGame(6, 21), client, rng, harness, harnessByPlayer: { 2: seat },
+      hooks: { beforeBatch: () => {
+        harness.context.includePerspective = true;
+        seat.context.includePersona = true;
+      } },
+    });
+    expect(final.phase).toBe("GAME_OVER");
+    expect(new Set(seen.filter(r => r.kind === "VOTE").map(r => r.view.selfId)).size).toBe(6);
+    for (const request of seen) {
+      expect(request.harness).toEqual({
+        context: { includePerspective: false, includePersona: request.view.selfId !== 2 },
+      });
+      expect(request).not.toHaveProperty("harnessByPlayer");
+      expect(request.view).not.toHaveProperty("pending");
+    }
+  });
+
+  it("读取或写入检查点之前拒绝非默认配置，默认配置可以恢复", async () => {
+    const state = newGame(5, 12);
+    const rng = createRng(12);
+    const { client, seen } = spyClient(rng);
+    const checkpoint = { state, batch: null };
+    const hooks = { onCheckpoint: vi.fn() };
+    const harness = { context: { includePersona: false } };
+    await expect(runGame({ state, client, rng, checkpoint, harness })).rejects.toThrow("检查点");
+    await expect(runGame({ state, client, rng, hooks, harnessByPlayer: { 2: harness } }))
+      .rejects.toThrow("检查点");
+    expect(hooks.onCheckpoint).not.toHaveBeenCalled();
+    expect(seen).toHaveLength(0);
+    const final = await runGame({ state, client, rng, checkpoint, hooks, harness: {} });
+    expect(final.phase).toBe("GAME_OVER");
+    expect(hooks.onCheckpoint).toHaveBeenCalled();
   });
 });
 
@@ -433,13 +474,14 @@ describe("最后一道合法性闸", () => {
     };
   }
 
-  it("形状合法但规则非法的动作被换掉，整局照样跑完", async () => {
+  it.each([true, false])("形状合法但规则非法的动作被换掉，整局照样跑完，Persona=%s", async includePersona => {
     const rng = createRng(21);
     const records: DecisionRecord[] = [];
 
     const final = await runGame({
       state: newGame(6, 21),
       client: illegalTeamClient(rng),
+      harness: includePersona ? undefined : { context: { includePersona } },
       rng,
       hooks: { onDecision: (record) => void records.push(record) },
     });
@@ -452,6 +494,9 @@ describe("最后一道合法性闸", () => {
       expect(record.rescued).toBe(true);
       // 实际提交的是一支合法队伍
       expect(record.action).toMatchObject({ type: "PROPOSE_TEAM" });
+      if (!includePersona && record.action.type === "PROPOSE_TEAM") {
+        expect(record.action.statement).not.toContain(final.players[record.playerId]!.name);
+      }
       const team = record.action.type === "PROPOSE_TEAM" ? record.action.team : [];
       expect(new Set(team).size).toBe(team.length);
       // 模型原本想干什么仍然留在记录里——复盘时要看的就是这个

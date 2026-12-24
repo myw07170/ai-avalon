@@ -111,6 +111,7 @@
     "extraFails": "（失败票达到 {{failsRequired}} 张或更多，本轮任务即失败）"
   },
   "identity": {
+    "lineWithoutName": "你是{{seatText}}，角色是{{roleLabel}}，属于{{team}}阵营。",
     "line": "你是{{seatText}}「{{name}}」，角色是{{roleLabel}}，属于{{team}}阵营。",
     "ability": "能力：{{ability}}",
     "secret": "以上身份与视野供你私下判断，公开发言只使用台面上讲得通的理由。",
@@ -280,6 +281,7 @@
   "retryFeedback": "上一次的输出不合格：{{detail}}。请严格按{{outputRef}}重新输出一个 JSON 对象，不要任何解释文字。",
   "noJsonObject": "响应里找不到合法的 JSON 对象",
   "mock": {
+    "textWithoutName": "[mock] {{seatText}}{{nth}}{{topic}}：当前好人 {{good}} 比 {{evil}}，本轮已否决 {{rejectCount}} 次。",
     "text": [
       "[mock] {{name}}（{{seatText}}）{{nth}}{{topic}}：",
       "当前好人 {{good}} 比 {{evil}}，本轮已否决 {{rejectCount}} 次。"

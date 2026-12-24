@@ -112,6 +112,7 @@
     "extraFails": " (this mission fails with {{failsRequired}} or more Fail cards)"
   },
   "identity": {
+    "lineWithoutName": "You are {{seatText}}. Your role is {{roleLabel}}, on the {{team}} side.",
     "line": "You are {{seatText}}, \"{{name}}\". Your role is {{roleLabel}}, on the {{team}} side.",
     "ability": "Your ability: {{ability}}",
     "secret": "Your role and starting information are for your private analysis. In public, give reasons the table can follow.",
@@ -282,6 +283,7 @@
   "retryFeedback": "Your last output was rejected: {{detail}}. Output a single JSON object again, exactly as described in {{outputRef}}, with no explanation.",
   "noJsonObject": "no valid JSON object found in the response",
   "mock": {
+    "textWithoutName": "[mock] {{seatText}}, {{nth}} {{topic}}: Good {{good}} to {{evil}}, rejected {{rejectCount}} times this round.",
     "text": [
       "[mock] {{name}} ({{seatText}}), {{nth}} {{topic}}: ",
       "Good {{good}} to {{evil}}, rejected {{rejectCount}} times this round."

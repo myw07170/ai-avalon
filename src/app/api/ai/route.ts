@@ -16,6 +16,7 @@ import {
   readProviderConfig,
 } from "@/lib/ai/client";
 import { AiError, type AiErrorCode } from "@/lib/ai/errors";
+import { isDefaultHarness, resolveHarnessConfig } from "@/lib/ai/harness/config";
 import { aiDecisionRequestSchema } from "@/lib/ai/schema";
 import { AuthError, requireAuthenticatedUser } from "@/lib/supabase/auth";
 import { isAuthRequired } from "@/lib/supabase/config";
@@ -82,6 +83,9 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const { userLlmConfig, ...requestData } = parsed.data;
+  if (request.headers.has("X-Active-Game") && !isDefaultHarness(resolveHarnessConfig(requestData.harness))) {
+    return fail(400, "BAD_REQUEST", "进行中存档只支持默认 Harness", responseHeaders);
+  }
 
   let config;
   let serverMaxRetries;

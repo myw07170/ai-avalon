@@ -1,10 +1,11 @@
 /** 校验模型输出形状并忽略额外字段。动作的游戏合法性由引擎校验。 */
+import type { AiDecisionRequest } from "./decision";
 import { z } from "zod";
+import { harnessOverridesSchema } from "./harness/config";
 import type {
   AiAssassination,
   AiDecisionKind,
   AiDecisionPayload,
-  AiDecisionRequest,
   AiMissionCard,
   AiSpeech,
   AiTeamProposal,
@@ -132,5 +133,6 @@ export const aiDecisionRequestSchema = z.object({
    * 缺了是编译错误——两件事不矛盾：默认值只在**不可信输入**这一侧存在。
    */
   locale: localeSchema.default("zh"),
+  harness: harnessOverridesSchema.optional(),
   userLlmConfig: userLlmConfigSchema.optional(),
 }) satisfies z.ZodType<AiDecisionHttpRequest>;

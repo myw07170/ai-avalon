@@ -1,0 +1,73 @@
+# Agent Harness 架构与使用
+
+Harness 负责组织一次 AI 决策所用的上下文。Phase 1 只控制两个已有模块。人设描述玩家通常怎样表达和思考，个人视角提示从该玩家已知的记录中挑出与他相关的事实。关闭提示后，玩家依然拥有游戏规则授予的身份知识。
+
+## 一次决策怎样完成
+
+1. [产品驱动](../../src/store/game.ts) 持有对局、随机流、暂停和存档状态，选择 Mock 或 Remote 客户端。产品不传 Harness 覆盖项。
+2. [Orchestrator](../../src/lib/ai/orchestrator.ts) 在 `runGame` 开始时固定显式配置。引擎提供待行动座位、合法动作和各自的 `PlayerView`。并发玩家基于同一批次的初始状态做决定，看不到未结算票型。只有一个可枚举合法动作时仍自动提交。
+3. `takeTurn` 为 AI 构造请求，附上本人视图、本人静态人设、合法动作、决策类型、重试上限、语言和可选的本座位配置。[AI 请求类型](../../src/lib/ai/decision.ts) 扩展引擎已有的基础请求。引擎无需导入 Harness，客户端也拿不到整桌配置表。
+4. Mock 从合法候选和本人视图生成动作，调试记录仍使用简短占位文本。Remote 将请求序列化到 `POST /api/ai`。[请求 Schema](../../src/lib/ai/schema.ts) 显式接收可选的 `harness`，防止 Zod 剥离字段。嵌套配置只允许两个布尔开关，错误返回 `400 BAD_REQUEST`。服务端继续执行鉴权、会话校验、额度与超时限制，单独处理 BYOK。
+5. [服务端客户端](../../src/lib/ai/client.ts) 用 [Prompt Builder](../../src/lib/ai/prompt.ts) 生成用户消息。Provider 收到构建好的文本，Harness 不作为模型参数发送。返回值经 JSON 清洗、座位编号转换和 Zod 输出校验。格式错误按原策略重试，耗尽后用 Mock 兜底。
+6. 驱动把结果转为动作并调用 `assertLegal`，非法动作由 Mock 救援。公开发言按原规则裁剪，引擎 `reduce` 再次校验并推进。产品驱动在并发结果返回和动作提交等时机保存检查点。
+
+## 配置入口
+
+[config.ts](../../src/lib/ai/harness/config.ts) 定义只读的 `HarnessConfig`、可局部覆盖的 `HarnessOverrides` 和冻结的 `DEFAULT_HARNESS_CONFIG`。后者是产品默认值。做对照时在调用方传参，保留产品默认值。
+
+```ts
+import type { HarnessOverrides } from "@/lib/ai/harness/config";
+
+const baseline = {
+  context: { includePersona: true, includePerspective: true },
+} satisfies HarnessOverrides;
+const noPersona = { context: { includePersona: false } };
+const noPerspective = { context: { includePerspective: false } };
+const minimal = {
+  context: { includePersona: false, includePerspective: false },
+};
+```
+
+省略 `harness` 与显式传入 `baseline` 生成相同的 Prompt。已有单次请求 `req` 可直接用 `buildPrompt({ ...req, harness: minimal })` 对照文本，不调用模型。下面在项目的 Vitest 测试中运行一局离线对局，显示座位 3 单独关闭人设。
+
+```ts
+import { expect, it } from "vitest";
+import { createConfig, createGame, createRng, makePlaceholderPersonas } from "@/lib/game";
+import { createMockAiClient } from "@/lib/ai/mock";
+import { runGame } from "@/lib/ai/orchestrator";
+
+it("只关闭座位 3 的人设", async () => {
+  const rng = createRng(42);
+  const state = createGame({
+    config: createConfig(6, { seed: 42 }), humanSeat: null,
+    personas: makePlaceholderPersonas(6), rng,
+  });
+  const final = await runGame({
+    state, client: createMockAiClient(rng), rng,
+    harness: { context: { includePersona: true, includePerspective: true } },
+    harnessByPlayer: { 2: { context: { includePersona: false } } },
+  });
+  expect(final.phase).toBe("GAME_OVER");
+});
+```
+
+内部 `PlayerId` 从 0 开始。可在 [orchestrator.test.ts](../../src/lib/ai/orchestrator.test.ts) 的「Harness 与对局边界」测试中调整参数，用 `npm test -- src/lib/ai/orchestrator.test.ts` 验证。要让所有 AI 关闭个人视角提示，把 `harness` 换成 `noPerspective` 并省略 `harnessByPlayer`。保留座位覆盖时，座位 3 将同时关闭两项。Remote 使用相同接口，实际模型调用可能计费。
+
+`resolveHarnessConfig` 校验并补齐字段，`resolveGameHarnesses` 检查覆盖表中的座位编号，逐座位调用 `resolvePlayerHarnessConfig`。优先级从低到高为产品默认值、本局覆盖、座位覆盖。解析只需座位数量和编号，不读取角色或其他玩家的心证。每个结果独立冻结，开局后修改输入不会影响本局。
+
+## 两个开关的边界
+
+| 关闭的字段 | 省略的内容 | 仍然保留 |
+| --- | --- | --- |
+| `context.includePersona` | 人设段、姓名、特征、说话风格、隐藏画像和入戏指令。身份首行和 Mock 发言改用无姓名模板。 | 座位、角色、阵营、能力、角色指南、游戏中的人设选择和原始存档。 |
+| `context.includePerspective` | 跳过 `buildPerspective`，不添加个人提示段。 | 身份知识、局势、公开任务结果、组队表决历史和发言原文。 |
+
+两项都不控制游戏规则、信息投影、合法候选、输出格式或校验。开启 Perspective 时没有合适事实仍省略整个段落。Mock 没有个人提示生成步骤，切换 Perspective 不改变随机策略。
+
+Persona 开关作用于模型上下文与模板发言。浏览器到本应用 API 的原请求仍包含本人静态人设和视图中的显示名，以保持协议及兜底兼容。公开发言可能提到人名，或留下先前发言的风格线索，原文不会被改写。做消融时应从新局开始。
+
+## 恢复与扩展
+
+正式产品始终使用默认配置。旧请求缺字段时采用默认值，[存档协议](../game-recovery.md) 保持版本 1。非默认对局仅支持连续运行，传入 `checkpoint` 或 `hooks.onCheckpoint` 会在驱动循环开始前抛错。携带 `X-Active-Game` 的 HTTP 请求同样拒绝非默认配置。没有实验存档、实验界面或独立运行器。
+
+将来新增可切换策略时，先说明它需要哪些获准输入和怎样衡量收益，再增加实际可用的配置、默认值、组装逻辑及边界测试。若策略产生跨回合状态，先设计隔离、版本和恢复语义。具体安排见[路线图](./roadmap.md)。

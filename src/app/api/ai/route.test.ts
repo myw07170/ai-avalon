@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRemoteAiClient } from "@/lib/ai/remote";
+import { buildPrompt } from "@/lib/ai/prompt";
+import type { AiDecisionRequest } from "@/lib/ai/decision";
 import { createConfig } from "@/lib/game/config";
 import { getLegalActions } from "@/lib/game/legal";
 import { createRng } from "@/lib/game/rng";
@@ -190,7 +193,7 @@ describe("locale 穿过 HTTP 边界", () => {
 
     // 段头换成了 markdown 标题，正文是英文规则
     expect(prompt.startsWith("## ")).toBe(true);
-    expect(prompt).toContain("You are playing Avalon");
+    expect(prompt).toContain("You are a player in Avalon");
     // 中文段头一个都不该剩
     expect(prompt).not.toContain("【游戏】");
   });
@@ -202,7 +205,7 @@ describe("locale 穿过 HTTP 边界", () => {
     const prompt = await promptOf({ ...validBody(), locale: "zh" });
 
     expect(prompt.startsWith("【游戏】")).toBe(true);
-    expect(prompt).not.toContain("You are playing Avalon");
+    expect(prompt).not.toContain("You are a player in Avalon");
   });
 
   it("请求里没有 locale 时回退中文，而不是 400", async () => {
@@ -223,6 +226,62 @@ describe("locale 穿过 HTTP 边界", () => {
     const response = await post({ ...validBody(), locale: "fr" });
 
     expect(response.status).toBe(400);
+  });
+});
+
+describe("Harness 穿过 HTTP 边界", () => {
+  it.each([
+    { includePersona: true, includePerspective: true },
+    { includePersona: false, includePerspective: true },
+    { includePersona: true, includePerspective: false },
+    { includePersona: false, includePerspective: false },
+  ])("Remote → POST → provider %j", async context => {
+    configureEnv();
+    const provider = stubProvider(VOTE_JSON);
+    const state = voteState();
+    const req: AiDecisionRequest<"VOTE"> = {
+      kind: "VOTE", locale: "zh", maxRetries: 2, harness: { context },
+      view: toPlayerView(state, 1), persona: state.players[1]!.persona!,
+      legalActions: getLegalActions(state, 1),
+    };
+    const client = createRemoteAiClient({
+      fetchFn: (url, init) => POST(new Request(new URL(url, "http://localhost"), init)),
+    });
+    const result = await client.decide(req);
+    expect(result.payload.approve).toBe(true);
+    expect(provider.calls).toBe(1);
+    const body = JSON.parse(String(provider.requests[0]!.body));
+    expect(body.messages).toEqual([{ role: "user", content: buildPrompt(req) }]);
+    expect(body).not.toHaveProperty("harness");
+    const prompt = body.messages[0].content;
+    expect(prompt.includes("【你的人设】")).toBe(context.includePersona);
+    expect(prompt.includes("P1")).toBe(context.includePersona);
+    expect(prompt.includes("【你的视角】")).toBe(context.includePerspective);
+  });
+
+  it.each([null, { context: { includePersona: 0 } }, { prompt: "override" },
+    { context: { maxRetries: 99 } }, { harnessByPlayer: {} },
+  ])("非法配置在扣额和上游调用前返回 400 %j", async harness => {
+    configureEnv();
+    supabaseMocks.authRequired = true;
+    supabaseMocks.requireAuthenticatedUser.mockResolvedValue({ userId: "user" });
+    const provider = stubProvider(VOTE_JSON);
+    const response = await post({ ...validBody(), harness }, { "X-Game-Session-Id": "session" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "BAD_REQUEST" });
+    expect(supabaseMocks.consumeAiCall).not.toHaveBeenCalled();
+    expect(supabaseMocks.recordUserAiCall).not.toHaveBeenCalled();
+    expect(provider.calls).toBe(0);
+  });
+
+  it("存档请求只能使用默认配置", async () => {
+    configureEnv();
+    const provider = stubProvider(VOTE_JSON);
+    const headers = { "X-Active-Game": "handle" };
+    const disabled = { context: { includePerspective: false } };
+    expect((await post({ ...validBody(), harness: disabled }, headers)).status).toBe(400);
+    expect(provider.calls).toBe(0);
+    expect((await post({ ...validBody(), harness: {} }, headers)).status).toBe(200);
   });
 });
 

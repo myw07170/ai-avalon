@@ -4,7 +4,8 @@ import { toPlayerView } from "../../game";
 import { PROMPT_COPY } from "../prompt-copy";
 import { buildPrompt } from "../prompt";
 import { applyMemoryUpdate, chars, validateMemoryUpdate, type BeliefState } from "./belief";
-import { MEMORY_PRESETS, resolveGameHarnesses, resolveHarnessConfig } from "./config";
+import { resolveGameHarnesses, resolveHarnessConfig } from "./config";
+import { MEMORY_PRESETS } from "./presets";
 import { buildMemoryContext, renderMemory } from "./memory-context";
 
 const view = toPlayerView(savedGame().checkpoint.state, 0);
@@ -97,7 +98,8 @@ describe("四种策略共用同一场景", () => {
   });
 
   it("配置按座位冻结、逐项继承并校验参数", () => {
-    const { harness, harnessByPlayer } = structuredClone(MEMORY_PRESETS.mixed);
+    const { harnessByPlayer } = MEMORY_PRESETS.mixed;
+    const harness = { memory: { ...MEMORY_PRESETS.hybrid.harness.memory } };
     const configs = resolveGameHarnesses(6, harness, harnessByPlayer);
     harness.memory.windowSize = 50;
     expect(configs.map(c => c.memory.strategy)).toEqual(["none","sliding_window","structured","hybrid","hybrid","hybrid"]);

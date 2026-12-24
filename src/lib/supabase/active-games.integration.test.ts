@@ -5,7 +5,8 @@ import { savedGame } from "../active-game/test-helpers";
 import type { ActiveGameEnvelope, ActiveGameSnapshot } from "../active-game/snapshot";
 import { runGame, type DecisionRecord } from "../ai/orchestrator";
 import { createMockAiClient } from "../ai/mock";
-import { MEMORY_PRESETS, resolveGameHarnesses } from "../ai/harness/config";
+import { resolveGameHarnesses } from "../ai/harness/config";
+import { MEMORY_PRESETS } from "../ai/harness/presets";
 import { newMemoryCheckpoint } from "../ai/harness/memory";
 import { createRng } from "../game";
 

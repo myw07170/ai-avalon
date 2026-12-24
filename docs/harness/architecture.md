@@ -4,7 +4,7 @@ Harness 负责组织一次 AI 决策所用的上下文。人设描述玩家通�
 
 ## 一次决策怎样完成
 
-1. [产品驱动](../../src/store/game.ts) 持有对局、随机流、暂停和存档状态，选择 Mock 或 Remote 客户端。新局按 NEW_GAME_HARNESS 固定各座位记忆配置，默认为 none。
+1. [产品驱动](../../src/store/game.ts) 持有对局、随机流、暂停和存档状态，选择 Mock 或 Remote 客户端。新局按 `PRODUCTION_HARNESS` 固定各座位记忆配置，默认为 none。
 2. [Orchestrator](../../src/lib/ai/orchestrator.ts) 在 `runGame` 开始时固定显式配置。引擎提供待行动座位、合法动作和各自的 `PlayerView`。并发玩家基于同一批次的初始状态做决定，看不到未结算票型。只有一个可枚举合法动作时仍自动提交。
 3. `takeTurn` 为 AI 构造请求，附上本人视图、本人静态人设、合法动作、决策类型、重试上限、语言和可选的本座位配置。[AI 请求类型](../../src/lib/ai/decision.ts) 扩展引擎已有的基础请求。引擎无需导入 Harness，客户端也拿不到整桌配置表。
 4. Mock 从合法候选和本人视图生成动作，按需模拟增量。Remote 将请求序列化到 `POST /api/ai`。[请求 Schema](../../src/lib/ai/schema.ts) 显式接收可选的 `harness` 和本人 `memory`，校验策略、预算及座位归属。服务端继续执行鉴权、会话校验、额度与超时限制，单独处理 BYOK。
@@ -13,7 +13,11 @@ Harness 负责组织一次 AI 决策所用的上下文。人设描述玩家通�
 
 ## 配置入口
 
-[config.ts](../../src/lib/ai/harness/config.ts) 定义只读的 `HarnessConfig`、可局部覆盖的 `HarnessOverrides` 和冻结的 `DEFAULT_HARNESS_CONFIG`。后者是产品默认值。做对照时在调用方传参，保留产品默认值。
+- [config.ts](../../src/lib/ai/harness/config.ts) 定义只读的 `HarnessConfig`、局部覆盖 `HarnessOverrides` 和兼容基线 `DEFAULT_HARNESS_CONFIG`。旧协议和省略字段的独立调用依赖这份基线。
+- [presets.ts](../../src/lib/ai/harness/presets.ts) 定义可复用的 `MEMORY_PRESETS`。每种预设显式固定上下文开关、记忆策略、窗口和预算。混合预设额外指定座位差异。
+- [production.ts](../../src/lib/ai/harness/production.ts) 是网页新局的唯一选择入口。当前版本 `baseline-v1` 使用 `none`。选择随 Git 提交构建，恢复直接读取原快照。该选择控制正常建局流程，服务端仍按既有请求协议校验。
+
+独立实验从调用方传入 `harness` 与 `harnessByPlayer`。如需与正式版本对照，应显式取同一提交的 `PRODUCTION_HARNESS` 两个配置字段。产品代码不引用私有实验文件。相同种子可以固定开局条件，远端模型输出仍有随机性。
 
 ```ts
 import type { HarnessOverrides } from "@/lib/ai/harness/config";

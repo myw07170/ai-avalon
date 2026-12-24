@@ -2,9 +2,9 @@
 
 ## 切换新局预设
 
-编辑 [config.ts](../../src/lib/ai/harness/config.ts) 的 `NEW_GAME_HARNESS`，从下表选一个右值。开发环境刷新并新建一局。生产包变更需重新构建。继续旧局会采用其原有配置。
+正式发布时，在 [production.ts](../../src/lib/ai/harness/production.ts) 更新 `PRODUCTION_HARNESS` 的版本名与展开的[预设](../../src/lib/ai/harness/presets.ts)，同步更新[完整配置测试](../../src/lib/ai/harness/production.test.ts)。发布包需重新构建。继续旧局会采用其原有配置。实验直接传参给 `runGame`，无需修改发布选择。
 
-| 右值 | 近期心证 | 当前认知 | 同步输出增量 |
+| 预设 | 近期心证 | 当前认知 | 同步输出增量 |
 | --- | --- | --- | --- |
 | `MEMORY_PRESETS.none`（默认） | 无 | 无 | 否 |
 | `MEMORY_PRESETS.sliding_window` | 有 | 无 | 否 |
@@ -12,7 +12,7 @@
 | `MEMORY_PRESETS.hybrid` | 有 | 有 | 是 |
 | `MEMORY_PRESETS.mixed` | 按座位 | 按座位 | 按座位 |
 
-也可以直接修改预设参数，或将同一对象展开传给 `runGame`。四个单策略分别等价于以下配置。
+兼容基线下，四个单策略分别等价于以下独立调用参数。
 
 ```ts
 const none = { harness: { memory: { strategy: "none" } } } as const;
@@ -21,10 +21,10 @@ const structured = { harness: { memory: { strategy: "structured" } } } as const;
 const hybrid = { harness: { memory: { strategy: "hybrid", windowSize: 5 } } } as const;
 ```
 
-下面的混合配置可直接替换新局配置。内部 PlayerId 从 0 开始，模型看到的座位号从 1 开始。真人座位跳过 AI 决策，不重新排列其余座位。
+下面的混合配置可展开传给 `runGame`。内部 PlayerId 从 0 开始，模型看到的座位号从 1 开始。真人座位跳过 AI 决策，不重新排列其余座位。
 
 ```ts
-export const NEW_GAME_HARNESS: GameOverrides = {
+const mixed = {
   harness: { memory: {
     strategy: "hybrid", windowSize: 5,
     maxRecentChars: 1500, maxBeliefChars: 1500, maxMemoryChars: 3000,
@@ -36,10 +36,10 @@ export const NEW_GAME_HARNESS: GameOverrides = {
     3: { memory: { strategy: "hybrid" } },
     4: { memory: { windowSize: 10 } },
   },
-};
+} as const;
 ```
 
-按基础默认、本局、座位依次覆盖已指定字段。窗口可选 1–100，三种字符预算分别可选 1–16000，均为整数。无记忆的默认配置兼容旧 HTTP 请求。产品入口只在建局时应用新局预设。独立调用 `runGame` 时请显式传预设。
+按基础默认、本局、座位依次覆盖已指定字段。窗口可选 1–100，三种字符预算分别可选 1–16000，均为整数。无记忆的默认配置兼容旧 HTTP 请求。产品入口只在建局时应用新局预设。版本 2 快照仅存储记忆配置，发布选择必须保留默认人设和个人视角开关。
 
 ## 一次决定怎样成为记忆
 

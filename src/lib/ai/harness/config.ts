@@ -32,33 +32,13 @@ export type HarnessConfig = {
 };
 export type PlayerHarnessOverrides = Readonly<Record<PlayerId, HarnessOverrides>>;
 
+/** 省略字段及旧协议的兼容基线。发布选择在 production.ts。 */
 export const DEFAULT_HARNESS_CONFIG: HarnessConfig = Object.freeze({
   context: Object.freeze({ includePersona: true, includePerspective: true }),
   memory: Object.freeze({
     strategy: "none", windowSize: 5, maxRecentChars: 1500, maxBeliefChars: 1500, maxMemoryChars: 3000,
   }),
 });
-
-type GameOverrides = { harness: HarnessOverrides; harnessByPlayer?: PlayerHarnessOverrides };
-export const MEMORY_PRESETS = {
-  none: { harness: { memory: { strategy: "none" } } },
-  sliding_window: { harness: { memory: { strategy: "sliding_window" } } },
-  structured: { harness: { memory: { strategy: "structured" } } },
-  hybrid: { harness: { memory: { strategy: "hybrid" } } },
-  mixed: {
-    harness: { memory: { strategy: "hybrid", windowSize: 5 } },
-    harnessByPlayer: {
-      0: { memory: { strategy: "none" } },
-      1: { memory: { strategy: "sliding_window" } },
-      2: { memory: { strategy: "structured" } },
-      3: { memory: { strategy: "hybrid" } },
-      4: { memory: { windowSize: 10 } },
-    },
-  },
-} satisfies Record<string, GameOverrides>;
-
-/** 产品新局只切换这里。旧请求和旧存档始终沿用无记忆基线。 */
-export const NEW_GAME_HARNESS: GameOverrides = MEMORY_PRESETS.none;
 
 /** 逐字段合并，显式 false 不能被默认值覆盖。 */
 export function resolveHarnessConfig(

@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "fluid": true,
+  "git": {
+    "deploymentEnabled": {
+      "exp/**": false
+    }
+  },
   "functions": {
     "src/app/api/ai/route.ts": {
       "maxDuration": 300,

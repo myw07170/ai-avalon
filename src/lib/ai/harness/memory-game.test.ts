@@ -8,7 +8,8 @@ import type { AiClient } from "../decision";
 import { createMockAiClient } from "../mock";
 import { aiDecisionRequestSchema } from "../schema";
 import { runGame, type DecisionRecord } from "../orchestrator";
-import { MEMORY_PRESETS, usesBeliefs, usesRecent } from "./config";
+import { usesBeliefs, usesRecent } from "./config";
+import { MEMORY_PRESETS } from "./presets";
 import { rewindMemory } from "./memory";
 
 function response(body: unknown) {

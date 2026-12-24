@@ -35,7 +35,7 @@ import { MESSAGES, type Messages } from "@/i18n/messages";
 import { AiError, type AiErrorCode } from "@/lib/ai/errors";
 import { createMockAiClient } from "@/lib/ai/mock";
 import type { AiClient } from "@/lib/ai/decision";
-import { NEW_GAME_HARNESS, resolveGameHarnesses } from "@/lib/ai/harness/config";
+import { resolveProductionHarnesses } from "@/lib/ai/harness/production";
 import { newMemoryCheckpoint, rewindMemory } from "@/lib/ai/harness/memory";
 import {
   runGame,
@@ -938,7 +938,7 @@ export const createGameAtom = atom(null, (_get, set, input: CreateGameInput) => 
     set(activeGameIdAtom, crypto.randomUUID());
     set(gameLocaleAtom, _get(localeAtom));
     set(gameAiModeAtom, _get(aiModeAtom));
-    const harnesses = resolveGameHarnesses(config.playerCount, NEW_GAME_HARNESS.harness, NEW_GAME_HARNESS.harnessByPlayer);
+    const harnesses = resolveProductionHarnesses(config.playerCount);
     set(checkpointAtom, { state, batch: null, memory: newMemoryCheckpoint(harnesses) });
     set(mySeatAtom, humanSeat);
     set(gameSessionIdAtom, input.gameSessionId ?? null);

@@ -96,6 +96,19 @@ Use:
 - Production Branch: `main` or your chosen release branch
 - Build Command: `pnpm build`
 
+### Harness releases
+
+Check **Settings → Environments → Production → Branch Tracking** before merging.
+Use `main` for production and preview feature branches with separate test credentials.
+The repository disables automatic Git deployments for `exp/**` in `vercel.json`.
+Keep private experiments local. This rule does not prevent manual deployments.
+
+The [new-game preset](../src/lib/ai/harness/production.ts) belongs to the release commit.
+Change its ID and preset together with the [release test](../src/lib/ai/harness/production.test.ts).
+Verify both a new game and recovery of an existing game. To revert a preset, restore
+the earlier selection on a build that can read current saves. Older clients that only
+understand version 1 cannot reopen version 2 saves.
+
 Production environment variables:
 
 ```dotenv

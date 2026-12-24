@@ -2,7 +2,9 @@ import { createStore } from "jotai";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryStorage, savedGame } from "@/lib/active-game/test-helpers";
 import { createConfig } from "@/lib/game";
-import { MEMORY_PRESETS, NEW_GAME_HARNESS } from "@/lib/ai/harness/config";
+import { resolveGameHarnesses } from "@/lib/ai/harness/config";
+import { MEMORY_PRESETS } from "@/lib/ai/harness/presets";
+import * as production from "@/lib/ai/harness/production";
 import { parseActiveGameSnapshot } from "@/lib/active-game/snapshot";
 import { localeAtom } from "@/i18n/locale-atom";
 import {
@@ -31,19 +33,28 @@ async function start(humanSeat: number | null = 0) {
 }
 
 describe("store recovery lifecycle", () => {
+  it("pins the release memory for each seat at creation", async () => {
+    await start();
+    const snapshot = parseActiveGameSnapshot(JSON.parse(storage.getItem(key)!).snapshot);
+    expect(snapshot.checkpoint.memory?.configs).toEqual(
+      production.resolveProductionHarnesses(5).map(config => config.memory),
+    );
+  });
+
   it("restores personal deltas independently of new defaults and spectator reveals", async () => {
-    const baseline = NEW_GAME_HARNESS.harness;
+    const release = vi.spyOn(production, "resolveProductionHarnesses")
+      .mockImplementationOnce(count => resolveGameHarnesses(count, MEMORY_PRESETS.hybrid.harness));
     try {
-      NEW_GAME_HARNESS.harness = MEMORY_PRESETS.hybrid.harness;
       await start(null);
     } finally {
-      NEW_GAME_HARNESS.harness = baseline;
+      release.mockRestore();
     }
     const read = () => parseActiveGameSnapshot(JSON.parse(storage.getItem(key)!).snapshot);
     const run = store.set(runGameAtom);
     await vi.waitFor(() => expect(store.get(nextSpeechAtom)?.enabled).toBe(true));
     store.set(togglePauseAtom);
     const before = read();
+    expect(before.checkpoint.memory?.configs.every(config => config.strategy === "hybrid")).toBe(true);
     expect(before.checkpoint.memory!.deltas.length).toBeGreaterThan(0);
     store.set(revealAllSeatsAtom);
     await store.set(saveAndExitAtom);

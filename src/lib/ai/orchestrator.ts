@@ -27,12 +27,19 @@ import {
   type RngFn,
 } from "../game/types";
 import {
-  isDefaultHarness,
+  hasDefaultContext,
+  usesBeliefs,
   resolveGameHarnesses,
+  resolveHarnessConfig,
   type HarnessConfig,
   type HarnessOverrides,
   type PlayerHarnessOverrides,
 } from "./harness/config";
+import { rolesToCounts } from "../game/config";
+import { validateMemoryUpdate, type MemoryUpdate } from "./harness/belief";
+import { checkMemoryLog, newMemoryCheckpoint, restoreMemory, type MemoryCheckpoint, type MemoryTrace } from "./harness/memory";
+import { PROMPT_COPY } from "./prompt-copy";
+import type { buildMemoryContext } from "./harness/memory-context";
 import { createMockAiClient } from "./mock";
 import { limitAiSpeech } from "./public-speech";
 import { createRemoteAiClient } from "./remote";
@@ -141,6 +148,9 @@ export interface HumanTurn {
 }
 
 export interface DecisionRecord {
+  attempt?: number;
+  memoryTrace?: MemoryTrace;
+  attempts?: number;
   playerId: PlayerId;
   kind: AiDecisionKind;
   phase: Phase;
@@ -166,6 +176,7 @@ export interface DecisionRecord {
 }
 
 export interface OrchestratorHooks {
+  onMemoryTrace?: (trace: MemoryTrace & { playerId: PlayerId; decisionKind: AiDecisionKind }) => void;
   /** Durable boundary, including answers received before a concurrent batch commits. */
   onCheckpoint?: (checkpoint: RunCheckpoint, committed?: DecisionRecord) => void | Promise<void>;
   /** Wait before dispatching any requests for the prepared batch. */
@@ -177,10 +188,12 @@ export interface OrchestratorHooks {
 }
 
 export interface RunGameOptions {
-  /** 非默认配置仅供不读写检查点的对局使用。键为零基 PlayerId。 */
+  /** 非默认 Persona/Perspective 仅用于无存档实验。键为零基 PlayerId。 */
   harness?: HarnessOverrides;
   harnessByPlayer?: PlayerHarnessOverrides;
   checkpoint?: RunCheckpoint;
+  /** Same snapshot as checkpoint. Only committed records may seed recent memory. */
+  committedDecisions?: readonly DecisionRecord[];
   /** Reserve independent random streams before starting concurrent work. */
   isolatedRng?: boolean;
   clientForTurn?: (rng: RngFn) => AiClient;
@@ -217,11 +230,13 @@ function isHuman(state: GameState, playerId: PlayerId): boolean {
 
 /** 一个人的一次行动：可能不需要模型、可能来自人类、可能来自 AI */
 export interface Turn {
+  pendingUpdate?: MemoryUpdate;
   action: GameAction;
   record: DecisionRecord | null;
 }
 
 export interface RunCheckpoint {
+  memory?: MemoryCheckpoint;
   state: GameState;
   batch: {
     base: GameState;
@@ -237,6 +252,7 @@ async function takeTurn(
   playerId: PlayerId,
   options: RunGameOptions,
   harness?: HarnessConfig,
+  readMemory?: () => ReturnType<typeof buildMemoryContext>,
 ): Promise<Turn> {
   const legalActions = getLegalActions(state, playerId);
   const first = legalActions[0];
@@ -277,11 +293,13 @@ async function takeTurn(
     return { action: first, record: autoRecord(state, playerId, kind, first) };
   }
 
+  const personal = readMemory?.();
   const request: AiDecisionRequest<AiDecisionKind> = {
     kind,
     view,
     persona: requirePersona(state, playerId),
-    ...(harness ? { harness } : {}),
+    ...(harness ? { harness: harness.memory.strategy === "none" ? { context: harness.context } : harness } : {}),
+    ...(personal?.memory ? { memory: personal.memory } : {}),
     legalActions,
     maxRetries: options.maxRetries ?? DEFAULT_MAX_RETRIES,
     // 【全项目唯一一处构造 AiDecisionRequest 的生产代码】远端走
@@ -289,15 +307,40 @@ async function takeTurn(
     locale: options.locale ?? "zh",
   };
   const startedAt = performance.now();
-  const result = await options.client.decide(request);
+  const answer = await options.client.decide(request).catch(error => {
+    if (personal) options.hooks?.onMemoryTrace?.({
+      ...personal.metrics, playerId, decisionKind: kind,
+      memoryUpdateStatus: "discarded", memoryUpdateValidationFailed: false,
+    });
+    throw error;
+  });
+  const { memoryUpdate, memoryUpdateValidationFailed, ...result } = answer;
   const latencyMs = Math.round(performance.now() - startedAt);
 
   const wanted = toGameAction(kind, playerId, result.payload);
   const { action, rescued } = await ensureLegal(state, request, wanted, options.rng);
+  const structured = usesBeliefs(harness?.memory.strategy ?? "none");
+  const discarded = result.fallback || rescued;
+  const pendingUpdate = structured && !discarded && !memoryUpdateValidationFailed && memoryUpdate !== undefined
+    ? validateMemoryUpdate(memoryUpdate, view) : undefined;
+  const invalid = !!memoryUpdateValidationFailed || (memoryUpdate !== undefined && !pendingUpdate && !discarded);
+  const memoryTrace: MemoryTrace | undefined = personal && {
+    ...personal.metrics,
+    memoryUpdateValidationFailed: structured && invalid,
+    memoryUpdateStatus: !structured ? "not_applicable" : discarded ? "discarded" :
+      invalid ? "invalid" : pendingUpdate ? "pending" : "missing",
+  };
+  // Keep only the attempt count when debug would contain a private prompt or delta.
+  const attempts = result.debug?.attempts;
+  if (harness && harness.memory.strategy !== "none") delete result.debug;
+  const attempt = kind === "MISSION_CARD" ? view.proposalHistory.at(-1)?.attempt :
+    kind === "ASSASSINATION" ? undefined : view.rejectCount;
 
   return {
     action,
+    ...(pendingUpdate ? { pendingUpdate } : {}),
     record: {
+      ...(memoryTrace ? { memoryTrace, attempt, attempts } : {}),
       playerId,
       kind,
       phase: state.phase,
@@ -389,86 +432,107 @@ async function ensureLegal(
 export async function runGame(options: RunGameOptions): Promise<GameState> {
   const { rng, hooks, signal, locale = "zh" } = options;
   let state = options.checkpoint?.state ?? options.state;
-  const harnesses = options.harness === undefined && options.harnessByPlayer === undefined
-    ? undefined
-    : resolveGameHarnesses(state.players.length, options.harness, options.harnessByPlayer);
-  if ((options.checkpoint || hooks?.onCheckpoint) && harnesses?.some(config => !isDefaultHarness(config))) {
+  const explicit = options.harness !== undefined || options.harnessByPlayer !== undefined;
+  const requested = explicit ? resolveGameHarnesses(state.players.length, options.harness, options.harnessByPlayer) : undefined;
+  if ((options.checkpoint || hooks?.onCheckpoint) && requested?.some(config => !hasDefaultContext(config))) {
     throw new Error("非默认 Harness 仅支持不读取或保存检查点的对局");
   }
+  const saved = options.checkpoint ? structuredClone(options.checkpoint.memory) :
+    requested ? newMemoryCheckpoint(requested) : undefined;
+  const records = options.committedDecisions ?? [];
+  if (saved) checkMemoryLog(saved, records, state.players.length, rolesToCounts(state.config.roles),
+    state.players.find(p => p.isHuman)?.id ?? null);
+  const harnesses = options.checkpoint ? saved?.configs.map(memory => resolveHarnessConfig({ memory })) : requested;
+  const memory = saved && restoreMemory(saved, records);
   let batch = options.checkpoint?.batch ? structuredClone(options.checkpoint.batch) : null;
   const checkpoint = (committed?: DecisionRecord) => {
     signal?.throwIfAborted();
     // Never hand hooks a batch that in-flight promises can subsequently mutate.
-    return hooks?.onCheckpoint?.(structuredClone({ state, batch }), committed);
+    return hooks?.onCheckpoint?.(structuredClone({ state, batch, ...(saved ? { memory: saved } : {}) }), committed);
   };
 
-  for (let step = 0; state.phase !== "GAME_OVER"; step += 1) {
-    signal?.throwIfAborted();
+  const trace = (record: DecisionRecord | null | undefined, discarded = false) => {
+    if (record?.memoryTrace) hooks?.onMemoryTrace?.({
+      ...record.memoryTrace, playerId: record.playerId, decisionKind: record.kind,
+      ...(discarded ? { memoryUpdateStatus: "discarded" as const } : {}),
+    });
+  };
 
-    if (step >= MAX_STEPS) {
-      throw new EngineError(
-        `跑了 ${MAX_STEPS} 步还没结束，停在 ${state.phase}`,
-        "INTERNAL",
-        { phase: state.phase, step },
-      );
-    }
+  try {
+    for (let step = 0; state.phase !== "GAME_OVER"; step += 1) {
+      signal?.throwIfAborted();
 
-    const awaiting = getAwaitingPlayerIds(state);
-
-    if (awaiting.length === 0) {
-      const systemAction = getSystemActions(state)[0];
-      if (!systemAction) {
+      if (step >= MAX_STEPS) {
         throw new EngineError(
-          `${state.phase} 阶段既无人可动，也没有系统动作——状态机卡住了`,
+          `跑了 ${MAX_STEPS} 步还没结束，停在 ${state.phase}`,
           "INTERNAL",
-          { phase: state.phase },
+          { phase: state.phase, step },
         );
       }
-      state = reduce(state, systemAction, rng);
+
+      const awaiting = getAwaitingPlayerIds(state);
+
+      if (awaiting.length === 0) {
+        const systemAction = getSystemActions(state)[0];
+        if (!systemAction) {
+          throw new EngineError(
+            `${state.phase} 阶段既无人可动，也没有系统动作——状态机卡住了`,
+            "INTERNAL",
+            { phase: state.phase },
+          );
+        }
+        state = reduce(state, systemAction, rng);
+        await checkpoint();
+        await hooks?.onState?.(state);
+        continue;
+      }
+
+      // 并发决策。map 是同步跑完的，所以 rng 的消耗顺序就是座位序，确定性不受影响
+      batch ??= { base: state, seats: awaiting, turns: awaiting.map(() => null), cursor: 0,
+        ...(options.isolatedRng ? { seeds: awaiting.map(() => Math.floor(rng() * 4294967296)) } : {}) };
+      const currentBatch = batch;
       await checkpoint();
-      await hooks?.onState?.(state);
-      continue;
+      await hooks?.beforeBatch?.();
+      signal?.throwIfAborted();
+      // Observe every answer immediately, even when a human is still choosing.
+      let accepting = true;
+      await Promise.all(currentBatch.seats.map(async (playerId, index) => {
+        if (currentBatch.turns[index]) return;
+        const turnRng = currentBatch.seeds ? createRng(currentBatch.seeds[index]!) : rng;
+        const turn = await takeTurn(currentBatch.base, playerId, {
+          ...options, rng: turnRng, client: options.clientForTurn?.(turnRng) ?? options.client,
+        }, harnesses?.[playerId], memory && (() => memory.read(playerId, PROMPT_COPY[locale])));
+        if (!accepting || signal?.aborted) trace(turn.record, true);
+        signal?.throwIfAborted();
+        if (!accepting) return;
+        currentBatch.turns[index] = turn;
+        await checkpoint();
+      })).catch(error => { accepting = false; throw error; });
+
+      // 按座位序逐个落地。即使在并发阶段，UI 收到的也是一条有序的事件流
+      while (currentBatch.cursor < currentBatch.turns.length) {
+        signal?.throwIfAborted();
+        const turn = currentBatch.turns[currentBatch.cursor]!;
+        // 已恢复的待提交动作也经过这里。真人动作没有决策记录。
+        const action = turn.record ? limitAiSpeech(turn.action, locale) : turn.action;
+        const record = turn.record && action !== turn.action ? { ...turn.record, action } : turn.record;
+        if (record) await hooks?.onDecision?.(record);
+        signal?.throwIfAborted();
+        state = reduce(state, action, rng);
+        if (record) memory?.commit(record, turn.pendingUpdate);
+        delete turn.pendingUpdate;
+        currentBatch.cursor += 1;
+        if (currentBatch.cursor === currentBatch.turns.length) batch = null;
+        await checkpoint(record ?? undefined);
+        trace(record);
+        await hooks?.onState?.(state);
+      }
     }
 
-    // 并发决策。map 是同步跑完的，所以 rng 的消耗顺序就是座位序，确定性不受影响
-    batch ??= { base: state, seats: awaiting, turns: awaiting.map(() => null), cursor: 0,
-      ...(options.isolatedRng ? { seeds: awaiting.map(() => Math.floor(rng() * 4294967296)) } : {}) };
-    const currentBatch = batch;
-    await checkpoint();
-    await hooks?.beforeBatch?.();
-    signal?.throwIfAborted();
-    // Observe every answer immediately, even when a human is still choosing.
-    let accepting = true;
-    await Promise.all(currentBatch.seats.map(async (playerId, index) => {
-      if (currentBatch.turns[index]) return;
-      const turnRng = currentBatch.seeds ? createRng(currentBatch.seeds[index]!) : rng;
-      const turn = await takeTurn(currentBatch.base, playerId, {
-        ...options, rng: turnRng, client: options.clientForTurn?.(turnRng) ?? options.client,
-      }, harnesses?.[playerId]);
-      signal?.throwIfAborted();
-      if (!accepting) return;
-      currentBatch.turns[index] = turn;
-      await checkpoint();
-    })).catch(error => { accepting = false; throw error; });
-
-    // 按座位序逐个落地。即使在并发阶段，UI 收到的也是一条有序的事件流
-    while (currentBatch.cursor < currentBatch.turns.length) {
-      signal?.throwIfAborted();
-      const turn = currentBatch.turns[currentBatch.cursor]!;
-      // 已恢复的待提交动作也经过这里。真人动作没有决策记录。
-      const action = turn.record ? limitAiSpeech(turn.action, locale) : turn.action;
-      const record = turn.record && action !== turn.action ? { ...turn.record, action } : turn.record;
-      if (record) await hooks?.onDecision?.(record);
-      signal?.throwIfAborted();
-      state = reduce(state, action, rng);
-      currentBatch.cursor += 1;
-      if (currentBatch.cursor === currentBatch.turns.length) batch = null;
-      await checkpoint(record ?? undefined);
-      await hooks?.onState?.(state);
-    }
+    return state;
+  } finally {
+    if (batch) for (const turn of batch.turns.slice(batch.cursor)) trace(turn?.record, true);
   }
-
-  return state;
 }
 
 // ---------------------------------------------------------------------------

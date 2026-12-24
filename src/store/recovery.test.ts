@@ -2,9 +2,11 @@ import { createStore } from "jotai";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryStorage, savedGame } from "@/lib/active-game/test-helpers";
 import { createConfig } from "@/lib/game";
+import { MEMORY_PRESETS, NEW_GAME_HARNESS } from "@/lib/ai/harness/config";
+import { parseActiveGameSnapshot } from "@/lib/active-game/snapshot";
 import { localeAtom } from "@/i18n/locale-atom";
 import {
-  initializeRecoveryAtom, disposeRecoveryAtom, beginGameAtom, recoverySummaryAtom, recoveryCheckedAtom,
+  initializeRecoveryAtom, disposeRecoveryAtom, beginGameAtom, recoverySummaryAtom, recoveryCheckedAtom, revealAllSeatsAtom,
   recoveryErrorAtom, aiModeAtom, runStatusAtom, gameStateAtom, runGameAtom, humanTurnAtom,
   saveAndExitAtom, resumeSavedGameAtom, submitActionAtom, userLlmConfigAtom, revealAtom,
   reviewDecisionsAtom, liveDecisionsAtom, paceMsAtom, togglePauseAtom, pausedAtom, advanceSpeechAtom, nextSpeechAtom, viewAtom,
@@ -29,6 +31,36 @@ async function start(humanSeat: number | null = 0) {
 }
 
 describe("store recovery lifecycle", () => {
+  it("restores personal deltas independently of new defaults and spectator reveals", async () => {
+    const baseline = NEW_GAME_HARNESS.harness;
+    try {
+      NEW_GAME_HARNESS.harness = MEMORY_PRESETS.hybrid.harness;
+      await start(null);
+    } finally {
+      NEW_GAME_HARNESS.harness = baseline;
+    }
+    const read = () => parseActiveGameSnapshot(JSON.parse(storage.getItem(key)!).snapshot);
+    const run = store.set(runGameAtom);
+    await vi.waitFor(() => expect(store.get(nextSpeechAtom)?.enabled).toBe(true));
+    store.set(togglePauseAtom);
+    const before = read();
+    expect(before.checkpoint.memory!.deltas.length).toBeGreaterThan(0);
+    store.set(revealAllSeatsAtom);
+    await store.set(saveAndExitAtom);
+    await run;
+    const after = read();
+    expect(after.revealedSeats).toHaveLength(5);
+    expect(after.checkpoint.memory).toEqual(before.checkpoint.memory);
+    expect(JSON.stringify(after)).not.toContain('"debug"');
+    store.set(disposeRecoveryAtom);
+    store = createStore();
+    await store.set(initializeRecoveryAtom, null);
+    await store.set(resumeSavedGameAtom, { gameId: after.gameId });
+    expect(read().checkpoint.memory).toEqual(after.checkpoint.memory);
+    expect(JSON.stringify(store.get(liveDecisionsAtom))).not.toContain("roleNotes");
+    expect(JSON.stringify(store.get(liveDecisionsAtom))).not.toContain("memoryTrace");
+    await store.set(saveAndExitAtom);
+  });
   it("restores the same deal and waiting human action without exposing private information", async () => {
     await start();
     const gameId = JSON.parse(storage.getItem(key)!).snapshot.gameId;

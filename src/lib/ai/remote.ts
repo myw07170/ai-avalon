@@ -7,13 +7,12 @@
  * 【不做兜底】网络不通就抛（见 client.ts 顶部的说明）：随机兜底只服务于
  * "模型说了胡话"这一种情况，把网络故障也算进 fallback 率，那个指标就废了。
  */
-import type { AiClient, AiDecisionRequest } from "./decision";
+import type { AiClient, AiDecisionRequest, AiDecisionResult } from "./decision";
 import { AiError, type AiErrorCode } from "./errors";
 import { withAbort } from "./abort";
 import type { UserLlmConfig } from "./user-config";
 import type {
   AiDecisionKind,
-  AiDecisionResult,
 } from "../game/types";
 
 /** 与 client.ts 里同名类型的用意一致：只取实际用到的那一种调用形态 */

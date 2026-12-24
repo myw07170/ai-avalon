@@ -13,16 +13,15 @@
  * mock 于是自己从 view 里选人——注意是从 **view** 而不是从 GameState，
  * 它拿到的信息必须和真实 LLM 一模一样，否则调通了也不算调通。
  */
-import type { AiClient, AiDecisionRequest } from "./decision";
+import type { AiClient, AiDecisionRequest, AiDecisionResult } from "./decision";
 import { pick, shuffle } from "../game/rng";
-import { resolveHarnessConfig } from "./harness/config";
+import { resolveHarnessConfig, usesBeliefs } from "./harness/config";
 import { PROMPT_COPY } from "./prompt-copy";
 import {
   EngineError,
   type ActionType,
   type AiDecisionKind,
   type AiDecisionPayload,
-  type AiDecisionResult,
   type GameAction,
   type PlayerId,
   type PlayerView,
@@ -189,8 +188,16 @@ export function createMockAiClient(rng: RngFn): AiClient {
       // 自己的输出也过一遍 schema：mock 与真实 client 必须交出同一形状的东西，
       // 否则 orchestrator 在 mock 下调通了，换真实 client 又会炸
       const payload = AI_SCHEMAS[req.kind].parse(buildPayload(req, rng));
+      // Reuse the sampled suspicions and reasoning without advancing the game RNG.
+      const memoryUpdate = usesBeliefs(req.harness?.memory?.strategy ?? "none") ? {
+        roleNotes: [`[mock] ${req.kind} ${payload.reasoning}`.slice(0, 100)],
+        ...("suspicions" in payload && payload.suspicions?.length ? {
+          playerBeliefs: payload.suspicions.map(s => ({ playerId: s.playerId, evilProbability: s.score })),
+        } : {}),
+      } : undefined;
       return {
         payload,
+        ...(memoryUpdate ? { memoryUpdate } : {}),
         fallback: false,
         debug: {
           prompt: promptStub(req),

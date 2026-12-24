@@ -10,11 +10,13 @@ import {
 describe("Harness 配置", () => {
   it("默认开启两个模块，配置与内部对象都不可变", () => {
     const config = resolveHarnessConfig();
-    expect(config).toEqual({ context: { includePersona: true, includePerspective: true } });
+    expect(config.context).toEqual({ includePersona: true, includePerspective: true });
+    expect(config.memory).toEqual({ strategy: "none", windowSize: 5, maxRecentChars: 1500, maxBeliefChars: 1500, maxMemoryChars: 3000 });
     expect(config).toEqual(DEFAULT_HARNESS_CONFIG);
     for (const value of [config, DEFAULT_HARNESS_CONFIG]) {
       expect(Object.isFrozen(value)).toBe(true);
       expect(Object.isFrozen(value.context)).toBe(true);
+      expect(Object.isFrozen(value.memory)).toBe(true);
     }
     expect(config.context).not.toBe(resolveHarnessConfig().context);
   });

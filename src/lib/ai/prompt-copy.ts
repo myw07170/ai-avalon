@@ -36,6 +36,10 @@ function createPromptCopy(c: LocaleContent) {
 
   return {
     titles: c.titles,
+    memory: {
+      ...c.memory,
+      update: (roles: string[]) => fill(c.memory.update, { roles: roles.join(", ") }),
+    },
     header: (title: string) => fill(c.header, { title }),
     ref: (title: string) => fill(c.ref, { title }),
     seat: (id: PlayerId) => fill(c.seat, { seat: toDisplaySeatNumber(id) }),

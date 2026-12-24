@@ -29,9 +29,9 @@ AI 层     prompt 构建 / provider 调用    唯一允许发网络请求的地�
 
 ### AI 上下文配置
 
-驱动层按座位构建决策请求。对局信息来自该座位的 `PlayerView`，另附引擎允许的候选动作、本人静态人设和调用设置。AI 层的 Harness 配置只控制人设和个人视角提示是否加入上下文。它不参与身份可见性、动作校验或胜负判定，也不改变服务端权限。
+驱动层按座位构建决策请求。对局信息来自该座位的 `PlayerView`，另附引擎允许的候选动作、本人静态人设和调用设置。Harness 控制人设、个人视角提示和[局内私人记忆](./harness/memory.md)。记忆只根据本人已提交的决策和显式认知增量构建，不参与身份可见性、动作校验或胜负判定，也不改变服务端权限。
 
-正式产品和存档恢复沿用默认设置。参见 [Harness 架构与使用示例](./harness/architecture.md)、[长期路线](./harness/roadmap.md) 和[开发进度](./harness/progress.md)。
+正式产品默认关闭记忆，存档恢复沿用原局设置。参见 [Harness 架构与使用示例](./harness/architecture.md)、[长期路线](./harness/roadmap.md) 和[开发进度](./harness/progress.md)。
 
 ## 2. 引擎不依赖数据库，恢复存档由驱动层负责
 

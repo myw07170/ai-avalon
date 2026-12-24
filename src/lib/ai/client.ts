@@ -2,7 +2,9 @@
  * OpenAI 兼容的服务端客户端。浏览器通过 remote.ts 请求 /api/ai，密钥留在服务端。
  * 输出校验失败时重试，耗尽后才从合法动作中兜底。配置和上游错误向调用方报告。
  */
-import type { AiClient, AiDecisionRequest } from "./decision";
+import type { AiClient, AiDecisionRequest, AiDecisionResult } from "./decision";
+import { validateMemoryUpdate } from "./harness/belief";
+import { usesBeliefs } from "./harness/config";
 import { createMockAiClient } from "./mock";
 import { buildPrompt } from "./prompt";
 import { PROMPT_COPY } from "./prompt-copy";
@@ -17,7 +19,6 @@ import {
 import { fromDisplaySeatNumber } from "../seat-number";
 import type {
   AiDecisionKind,
-  AiDecisionResult,
   RngFn,
 } from "../game/types";
 
@@ -564,7 +565,15 @@ export function createAiClient(config: LlmProviderConfig): AiClient {
             : safeParseAiPayload(req.kind, normalizeAiSeatNumbers(req.kind, parsed));
 
         if (result.success) {
-          return { payload: result.data, fallback: false, debug: { prompt, raw, attempts } };
+          const decision: AiDecisionResult<K> = { payload: result.data, fallback: false, debug: { prompt, raw, attempts } };
+          // A bad optional delta must never send a valid action through the retry loop.
+          if (usesBeliefs(req.harness?.memory?.strategy ?? "none") &&
+              parsed && typeof parsed === "object" && "memoryUpdate" in parsed) {
+            const update = validateMemoryUpdate(parsed.memoryUpdate, req.view, true);
+            if (update) decision.memoryUpdate = update;
+            else decision.memoryUpdateValidationFailed = true;
+          }
+          return decision;
         }
 
         // 带着反馈重问，而不是原样再发一遍。

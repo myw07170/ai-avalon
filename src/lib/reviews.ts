@@ -4,6 +4,13 @@ import { isPlayablePlayerCount } from "@/lib/game/config";
 
 export const REVIEW_SCHEMA_VERSION = 1;
 
+/** Only the existing review fields may reach the UI or the review API. */
+export function reviewDecision(record: DecisionRecord): DecisionRecord {
+  const { playerId, kind, phase, missionIndex, action, result, rescued, auto, latencyMs } = record;
+  return { playerId, kind, phase, missionIndex, action, rescued, auto, latencyMs,
+    result: { payload: result.payload, fallback: result.fallback } };
+}
+
 export interface ReviewSummary {
   id: string;
   endedAt: string;
@@ -51,7 +58,7 @@ export function createSavedReviewSnapshot({
       aiCallsUsed: decisions.filter((decision) => !decision.auto).length,
     },
     view,
-    decisions: [...decisions],
+    decisions: decisions.map(reviewDecision),
     avatarSeed,
   };
 }

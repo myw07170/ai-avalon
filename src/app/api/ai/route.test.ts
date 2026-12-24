@@ -274,7 +274,7 @@ describe("Harness 穿过 HTTP 边界", () => {
     expect(provider.calls).toBe(0);
   });
 
-  it("存档请求只能使用默认配置", async () => {
+  it("存档请求保留 Persona 和 Perspective 限制", async () => {
     configureEnv();
     const provider = stubProvider(VOTE_JSON);
     const headers = { "X-Active-Game": "handle" };
@@ -282,6 +282,27 @@ describe("Harness 穿过 HTTP 边界", () => {
     expect((await post({ ...validBody(), harness: disabled }, headers)).status).toBe(400);
     expect(provider.calls).toBe(0);
     expect((await post({ ...validBody(), harness: {} }, headers)).status).toBe(200);
+  });
+
+  it("活动对局只接收本人记忆，模型展示编号转回内部编号，调试原文不出站", async () => {
+    configureEnv();
+    const provider = stubProvider(JSON.stringify({ reasoning: "ok", approve: true,
+      memoryUpdate: { playerBeliefs: [{ playerId: 1, confidence: 0.8 }] } }));
+    const headers = { "X-Active-Game": "handle" };
+    const belief = JSON.stringify({ currentStrategy: "only-seat-three" });
+    const req = { ...validBody(), harness: { memory: { strategy: "hybrid" } } };
+    expect((await post({ ...req, memory: { selfId: 1, belief } }, headers)).status).toBe(400);
+    expect((await post({ ...req, memory: { selfId: 2, belief, others: {} } }, headers)).status).toBe(400);
+    expect((await post({ ...req, memory: { selfId: 2, belief: '{"otherPlayers":true}' } }, headers)).status).toBe(400);
+    expect((await post({ ...req, memory: { selfId: 2, recent: ['{"pending":true}'] } }, headers)).status).toBe(400);
+    const res = await post({ ...req, memory: { selfId: 2, belief } }, headers);
+    expect(res.status).toBe(200);
+    expect(provider.calls).toBe(1);
+    expect(String(provider.requests[0]!.body)).toContain("only-seat-three");
+    expect(await res.json()).toMatchObject({
+      payload: { approve: true }, debug: { raw: "", prompt: "", attempts: 1 },
+      memoryUpdate: { playerBeliefs: [{ playerId: 0, confidence: 0.8 }] },
+    });
   });
 });
 

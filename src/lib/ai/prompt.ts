@@ -5,7 +5,8 @@
 import type { AiDecisionRequest } from "./decision";
 import { ROLE_TEXT, type RoleText } from "@/i18n/roles";
 import { ROLE_ORDER, countEvil } from "../game/config";
-import { resolveHarnessConfig } from "./harness/config";
+import { resolveHarnessConfig, usesBeliefs } from "./harness/config";
+import { renderMemory } from "./harness/memory-context";
 import { buildPerspective } from "./perspective";
 import { PROMPT_COPY, type PromptCopy, type SectionKey } from "./prompt-copy";
 import {
@@ -445,7 +446,7 @@ function decisionSection(req: AnyRequest, copy: Copy): string {
 // 输出格式
 // ---------------------------------------------------------------------------
 
-function outputSection(req: AnyRequest, copy: Copy): string {
+function outputSection(req: AnyRequest, copy: Copy, update: boolean): string {
   const { c } = copy;
   const extra = req.kind === "SPEECH" ? c.output.suspicions : "";
 
@@ -467,11 +468,13 @@ function outputSection(req: AnyRequest, copy: Copy): string {
   // 而这里不提角色名一样说得清楚
   const noSelfHit = banned.length > 0 ? c.output.bannedTargets(c.seatList(banned)) : "";
 
-  const example = JSON.stringify(c.outputExamples[req.kind]);
+  const fields = c.outputExamples[req.kind];
+  const example = JSON.stringify(update ? { ...fields, memoryUpdate: {} } : fields);
+  const protocol = update ? "\n" + c.memory.update(ROLE_ORDER.filter(role => req.view.roleComposition[role] > 0)) : "";
   return section(
     copy,
     "output",
-    `${c.output.lead(example)}\n${c.reasoningLength}${extra}${forced}${noSelfHit}`,
+    `${c.output.lead(example)}\n${c.reasoningLength}${extra}${forced}${noSelfHit}${protocol}`,
   );
 }
 
@@ -481,7 +484,7 @@ function outputSection(req: AnyRequest, copy: Copy): string {
 
 /** 双语提示词使用同一段落结构。完整历史的长度与身份边界由测试覆盖。 */
 export function buildPrompt<K extends AiDecisionKind>(req: AiDecisionRequest<K>): string {
-  const { includePersona, includePerspective } = resolveHarnessConfig(req.harness).context;
+  const { context: { includePersona, includePerspective }, memory } = resolveHarnessConfig(req.harness);
   const copy = copyOf(req);
   const { view } = req;
   return [
@@ -495,8 +498,9 @@ export function buildPrompt<K extends AiDecisionKind>(req: AiDecisionRequest<K>)
     speechSection(view, copy),
     // 没有角度可给时整段消失，所以这里要过滤掉 null
     includePerspective ? perspectiveSection(view, copy) : null,
+    req.memory ? renderMemory(req.memory, memory, view.selfId, copy.c) : null,
     decisionSection(req, copy),
-    outputSection(req, copy),
+    outputSection(req, copy, usesBeliefs(memory.strategy)),
   ]
     .filter((part): part is string => part !== null)
     .join("\n\n");

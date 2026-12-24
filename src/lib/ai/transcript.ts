@@ -306,7 +306,7 @@ export function renderTranscript(
       `共 ${spoken.length} 条发言`,
   );
 
-  const totalAttempts = records.reduce((sum, r) => sum + (r.result.debug?.attempts ?? 0), 0);
+  const totalAttempts = records.reduce((sum, r) => sum + (r.attempts ?? r.result.debug?.attempts ?? 0), 0);
   lines.push(`  平均每次决策调用模型 ${(totalAttempts / records.length).toFixed(2)} 次`);
 
   return lines.join("\n");

@@ -16,7 +16,7 @@ import {
   readProviderConfig,
 } from "@/lib/ai/client";
 import { AiError, type AiErrorCode } from "@/lib/ai/errors";
-import { isDefaultHarness, resolveHarnessConfig } from "@/lib/ai/harness/config";
+import { hasDefaultContext, resolveHarnessConfig } from "@/lib/ai/harness/config";
 import { aiDecisionRequestSchema } from "@/lib/ai/schema";
 import { AuthError, requireAuthenticatedUser } from "@/lib/supabase/auth";
 import { isAuthRequired } from "@/lib/supabase/config";
@@ -83,8 +83,8 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const { userLlmConfig, ...requestData } = parsed.data;
-  if (request.headers.has("X-Active-Game") && !isDefaultHarness(resolveHarnessConfig(requestData.harness))) {
-    return fail(400, "BAD_REQUEST", "进行中存档只支持默认 Harness", responseHeaders);
+  if (request.headers.has("X-Active-Game") && !hasDefaultContext(resolveHarnessConfig(requestData.harness))) {
+    return fail(400, "BAD_REQUEST", "进行中存档只支持默认人设和视角设置", responseHeaders);
   }
 
   let config;
@@ -129,7 +129,11 @@ export async function POST(request: Request): Promise<Response> {
         await consumeAiCall(authenticatedUserId, gameSessionId);
       }
     }
-    return Response.json(await createAiClient(config).decide(req), { headers: responseHeaders });
+    const result = await createAiClient(config).decide(req);
+    if (req.harness?.memory?.strategy && req.harness.memory.strategy !== "none" && result.debug) {
+      result.debug = { attempts: result.debug.attempts, prompt: "", raw: "" };
+    }
+    return Response.json(result, { headers: responseHeaders });
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499, headers: responseHeaders });
     if (error instanceof ActiveGameError) return fail(error.status, error.code === "AI_CALL_LIMIT_REACHED" ? "AI_CALL_LIMIT" : "GAME_SESSION_REQUIRED", error.code, responseHeaders);

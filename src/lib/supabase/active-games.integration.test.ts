@@ -5,6 +5,8 @@ import { savedGame } from "../active-game/test-helpers";
 import type { ActiveGameEnvelope, ActiveGameSnapshot } from "../active-game/snapshot";
 import { runGame, type DecisionRecord } from "../ai/orchestrator";
 import { createMockAiClient } from "../ai/mock";
+import { MEMORY_PRESETS, resolveGameHarnesses } from "../ai/harness/config";
+import { newMemoryCheckpoint } from "../ai/harness/memory";
 import { createRng } from "../game";
 
 const mocked = vi.hoisted(() => ({ user: "", rpc: vi.fn(), synthesize: vi.fn() }));
@@ -445,6 +447,37 @@ describe("active game SQL and authenticated routes", () => {
     expect(JSON.stringify(summary)).not.toMatch(/MERLIN|MORGANA|reasoning|rngState/);
     const invalid = { ...first.snapshot, schemaVersion: 99 };
     expect((await PUT(request("PUT", { handle: first.handle, snapshot: invalid }))).status).toBe(400);
+  });
+  it("round trips mixed strategies and pending deltas through JSONB and authenticated takeover", async () => {
+    const snapshot = savedGame();
+    const { harness, harnessByPlayer } = MEMORY_PRESETS.mixed;
+    snapshot.schemaVersion = 2;
+    snapshot.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5, harness, harnessByPlayer));
+    const first = (await startActiveGame(user, { snapshot, writerId: crypto.randomUUID() }))!;
+    const rng = createRng(snapshot.rngState);
+    const controller = new AbortController();
+    const decisions: DecisionRecord[] = [];
+    let saved: ActiveGameSnapshot | undefined;
+    await expect(runGame({ state: snapshot.checkpoint.state, checkpoint: snapshot.checkpoint,
+      rng, client: createMockAiClient(rng), signal: controller.signal,
+      hooks: { onCheckpoint(checkpoint, record) {
+        if (record) decisions.push(record);
+        if (checkpoint.batch?.base.phase !== "TEAM_VOTE" || checkpoint.batch.cursor !== 1) return;
+        saved = { ...first.snapshot, checkpoint, decisions, rngState: rng.getState() };
+        controller.abort();
+      } },
+    })).rejects.toThrow();
+    expect(saved!.checkpoint.memory!.deltas.length).toBeGreaterThan(0);
+    expect(saved!.checkpoint.batch!.turns.some(t => t?.pendingUpdate)).toBe(true);
+    const handle = { ...first.handle, revision: 1 };
+    expect((await PUT(request("PUT", { handle, snapshot: saved }))).status).toBe(200);
+    expect(await (await GET(request("GET"))).text()).not.toMatch(/roleNotes|memoryTrace|deltas|pendingUpdate/);
+    const resumed = await resumeRoute(request("POST", { gameId: handle.gameId, writerId: crypto.randomUUID(), takeover: true }));
+    expect(resumed.status).toBe(200);
+    const restored: ActiveGameEnvelope = await resumed.json();
+    expect(restored.snapshot.checkpoint.memory).toEqual(saved!.checkpoint.memory);
+    expect(restored.snapshot.checkpoint.batch!.turns.map(t => t?.pendingUpdate))
+      .toEqual(saved!.checkpoint.batch!.turns.map(t => t?.pendingUpdate));
   });
   it("lease expiry allows recovery and abandon permanently invalidates old writes", async () => {
     const first = (await startActiveGame(user, { snapshot: savedGame(), writerId: crypto.randomUUID() }))!;

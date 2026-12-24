@@ -2,6 +2,7 @@
  * 驱动层持有完整状态，用 assertLegal 复核 AI 候选动作后再交给引擎。
  * 浏览器经 remote.ts 调用模型服务，client.ts 留在服务端。
  */
+import type { AiClient, AiDecisionRequest } from "./decision";
 import {
   assertLegal,
   getAwaitingPlayerIds,
@@ -14,10 +15,8 @@ import { toPlayerView } from "../game/view";
 import {
   EngineError,
   type ActionType,
-  type AiClient,
   type AiDecisionKind,
   type AiDecisionPayload,
-  type AiDecisionRequest,
   type AiDecisionResult,
   type GameAction,
   type GameState,
@@ -27,6 +26,13 @@ import {
   type PlayerView,
   type RngFn,
 } from "../game/types";
+import {
+  isDefaultHarness,
+  resolveGameHarnesses,
+  type HarnessConfig,
+  type HarnessOverrides,
+  type PlayerHarnessOverrides,
+} from "./harness/config";
 import { createMockAiClient } from "./mock";
 import { limitAiSpeech } from "./public-speech";
 import { createRemoteAiClient } from "./remote";
@@ -171,6 +177,9 @@ export interface OrchestratorHooks {
 }
 
 export interface RunGameOptions {
+  /** 非默认配置仅供不读写检查点的对局使用。键为零基 PlayerId。 */
+  harness?: HarnessOverrides;
+  harnessByPlayer?: PlayerHarnessOverrides;
   checkpoint?: RunCheckpoint;
   /** Reserve independent random streams before starting concurrent work. */
   isolatedRng?: boolean;
@@ -227,6 +236,7 @@ async function takeTurn(
   state: GameState,
   playerId: PlayerId,
   options: RunGameOptions,
+  harness?: HarnessConfig,
 ): Promise<Turn> {
   const legalActions = getLegalActions(state, playerId);
   const first = legalActions[0];
@@ -271,6 +281,7 @@ async function takeTurn(
     kind,
     view,
     persona: requirePersona(state, playerId),
+    ...(harness ? { harness } : {}),
     legalActions,
     maxRetries: options.maxRetries ?? DEFAULT_MAX_RETRIES,
     // 【全项目唯一一处构造 AiDecisionRequest 的生产代码】远端走
@@ -378,6 +389,12 @@ async function ensureLegal(
 export async function runGame(options: RunGameOptions): Promise<GameState> {
   const { rng, hooks, signal, locale = "zh" } = options;
   let state = options.checkpoint?.state ?? options.state;
+  const harnesses = options.harness === undefined && options.harnessByPlayer === undefined
+    ? undefined
+    : resolveGameHarnesses(state.players.length, options.harness, options.harnessByPlayer);
+  if ((options.checkpoint || hooks?.onCheckpoint) && harnesses?.some(config => !isDefaultHarness(config))) {
+    throw new Error("非默认 Harness 仅支持不读取或保存检查点的对局");
+  }
   let batch = options.checkpoint?.batch ? structuredClone(options.checkpoint.batch) : null;
   const checkpoint = (committed?: DecisionRecord) => {
     signal?.throwIfAborted();
@@ -425,7 +442,9 @@ export async function runGame(options: RunGameOptions): Promise<GameState> {
     await Promise.all(currentBatch.seats.map(async (playerId, index) => {
       if (currentBatch.turns[index]) return;
       const turnRng = currentBatch.seeds ? createRng(currentBatch.seeds[index]!) : rng;
-      const turn = await takeTurn(currentBatch.base, playerId, { ...options, rng: turnRng, client: options.clientForTurn?.(turnRng) ?? options.client });
+      const turn = await takeTurn(currentBatch.base, playerId, {
+        ...options, rng: turnRng, client: options.clientForTurn?.(turnRng) ?? options.client,
+      }, harnesses?.[playerId]);
       signal?.throwIfAborted();
       if (!accepting) return;
       currentBatch.turns[index] = turn;

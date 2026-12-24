@@ -1,3 +1,4 @@
+import type { AiDecisionRequest } from "./decision";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { createConfig } from "../game/config";
@@ -7,7 +8,6 @@ import { createGame, makePlaceholderPersonas } from "../game/setup";
 import { toPlayerView } from "../game/view";
 import {
   createPending,
-  type AiDecisionRequest,
   type AiDecisionResult,
   type GameState,
   type Role,
@@ -83,6 +83,19 @@ describe("正常路径", () => {
     // 请求体就是完整的 req——服务端要靠它建 prompt
     const sent = JSON.parse(typeof calls[0]?.init.body === "string" ? calls[0].init.body : "{}");
     expect(sent).toEqual(JSON.parse(JSON.stringify(req)));
+  });
+
+  it("只序列化调用方提供的局部 Harness 字段", async () => {
+    const harness = { context: { includePersona: false } };
+    const bodies: string[] = [];
+    const client = createRemoteAiClient({ fetchFn: async (_url, init) => {
+      bodies.push(String(init.body));
+      return Response.json(RESULT);
+    } });
+    await client.decide({ ...makeReq(), harness });
+    await client.decide(makeReq());
+    expect(JSON.parse(bodies[0]!).harness).toEqual(harness);
+    expect(JSON.parse(bodies[1]!)).not.toHaveProperty("harness");
   });
 
   it("endpoint 可以换", async () => {

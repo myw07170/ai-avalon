@@ -69,8 +69,10 @@ function createPromptCopy(c: LocaleContent) {
 
     identity: {
       ...identity,
-      line: (seatText: string, name: string, roleLabel: string, team: string) =>
-        fill(identity.line, { seatText, name, roleLabel, team }),
+      line: (seatText: string, name: string | null, roleLabel: string, team: string) =>
+        name === null
+          ? fill(identity.lineWithoutName, { seatText, roleLabel, team })
+          : fill(identity.line, { seatText, name, roleLabel, team }),
       ability: (ability: string) => fill(identity.ability, { ability }),
     },
     knowledge: {
@@ -191,8 +193,10 @@ function createPromptCopy(c: LocaleContent) {
     mock: {
       topicProposal: mock.topicProposal,
       topicSpeech: mock.topicSpeech,
-      text: (name: string, seatText: string, nth: string, topic: string, good: number, evil: number, rejectCount: number) =>
-        fill(mock.text, { name, seatText, nth, topic, good, evil, rejectCount }),
+      text: (name: string | null, seatText: string, nth: string, topic: string, good: number, evil: number, rejectCount: number) =>
+        name === null
+          ? fill(mock.textWithoutName, { seatText, nth, topic, good, evil, rejectCount })
+          : fill(mock.text, { name, seatText, nth, topic, good, evil, rejectCount }),
       reasoningTeam: (playerCount: number, teamSize: number) => fill(mock.reasoningTeam, { playerCount, teamSize }),
       reasoningSpeech: mock.reasoningSpeech,
       reasoningVote: (approve: boolean) => fill(mock.reasoningVote, { vote: approve ? mock.voteApprove : mock.voteReject }),

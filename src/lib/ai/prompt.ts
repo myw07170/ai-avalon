@@ -2,15 +2,16 @@
  * 从当前 AI 的 PlayerView 构建提示词。措辞来自双语语料，段落由 SectionKey 标识。
  * 按段测试保护公开历史和局势中的身份隔离。
  */
+import type { AiDecisionRequest } from "./decision";
 import { ROLE_TEXT, type RoleText } from "@/i18n/roles";
 import { ROLE_ORDER, countEvil } from "../game/config";
+import { resolveHarnessConfig } from "./harness/config";
 import { buildPerspective } from "./perspective";
 import { PROMPT_COPY, type PromptCopy, type SectionKey } from "./prompt-copy";
 import {
   EngineError,
   ROLE_META,
   type AiDecisionKind,
-  type AiDecisionRequest,
   type GameAction,
   type Knowledge,
   type Persona,
@@ -101,7 +102,7 @@ function setupSection(view: PlayerView, copy: Copy): string {
   );
 }
 
-function identitySection(view: PlayerView, copy: Copy): string {
+function identitySection(view: PlayerView, copy: Copy, includePersona: boolean): string {
   const { c, roles } = copy;
   const meta = roles[view.selfRole];
   const self = view.players.find((p) => p.id === view.selfId);
@@ -114,7 +115,7 @@ function identitySection(view: PlayerView, copy: Copy): string {
   const lines = [
     c.identity.line(
       c.seat(view.selfId),
-      self.name,
+      includePersona ? self.name : null,
       meta.label,
       view.selfTeam === "GOOD" ? c.good : c.evil,
     ),
@@ -480,19 +481,20 @@ function outputSection(req: AnyRequest, copy: Copy): string {
 
 /** 双语提示词使用同一段落结构。完整历史的长度与身份边界由测试覆盖。 */
 export function buildPrompt<K extends AiDecisionKind>(req: AiDecisionRequest<K>): string {
+  const { includePersona, includePerspective } = resolveHarnessConfig(req.harness).context;
   const copy = copyOf(req);
   const { view } = req;
   return [
     rulesSection(view, copy),
     setupSection(view, copy),
-    identitySection(view, copy),
+    identitySection(view, copy, includePersona),
     knowledgeSection(view, copy),
-    personaSection(req.persona, copy),
+    includePersona ? personaSection(req.persona, copy) : null,
     situationSection(view, copy),
     historySection(view, copy),
     speechSection(view, copy),
     // 没有角度可给时整段消失，所以这里要过滤掉 null
-    perspectiveSection(view, copy),
+    includePerspective ? perspectiveSection(view, copy) : null,
     decisionSection(req, copy),
     outputSection(req, copy),
   ]

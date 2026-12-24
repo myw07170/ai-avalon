@@ -1,3 +1,4 @@
+import type { AiDecisionRequest } from "./decision";
 import { describe, expect, it } from "vitest";
 import { createConfig } from "../game/config";
 import { createRng } from "../game/rng";
@@ -6,7 +7,6 @@ import {
   EngineError,
   ROLE_TEAM,
   type AiDecisionKind,
-  type AiDecisionRequest,
   type GameAction,
   type GameState,
   type Persona,
@@ -308,6 +308,36 @@ describe("确实在随机", () => {
 });
 
 describe("确定性", () => {
+  it.each(["zh", "en"] as const)("开关不改变 Mock 随机序列和对局结果 · %s", async locale => {
+    const play = async (includePersona?: boolean) => {
+      const rng = createRng(42);
+      const state = createGame({
+        config: createConfig(6, { seed: 42 }), humanSeat: null,
+        personas: makePlaceholderPersonas(6), rng,
+      });
+      const final = await runGame({
+        state, client: createMockAiClient(rng), rng, locale,
+        harness: includePersona === undefined ? undefined : {
+          context: { includePersona, includePerspective: includePersona },
+        },
+      });
+      return { final, rngState: rng.getState() };
+    };
+    const baseline = await play();
+    expect(await play(true)).toEqual(baseline);
+    const disabled = await play(false);
+    expect(disabled.rngState).toBe(baseline.rngState);
+    expect(disabled.final.phase).toBe("GAME_OVER");
+    expect(disabled.final.winner).toBe(baseline.final.winner);
+    expect(disabled.final.proposalHistory).toEqual(baseline.final.proposalHistory);
+    expect(disabled.final.missionHistory).toEqual(baseline.final.missionHistory);
+    expect(disabled.final.speeches.length).toBeGreaterThan(0);
+    for (const { content, playerId } of disabled.final.speeches) {
+      expect(content).not.toContain("AI-");
+      expect(content).toContain((locale === "zh" ? "座位 " : "Seat ") + toDisplaySeatNumber(playerId));
+    }
+  });
+
   it("同一 seed 跑两次，结果完全一致", async () => {
     for (const seed of [0, 13, 42, 99]) {
       const a = await playWithMock(playerCountFor(seed), seed);

@@ -2,6 +2,7 @@
  * OpenAI 兼容的服务端客户端。浏览器通过 remote.ts 请求 /api/ai，密钥留在服务端。
  * 输出校验失败时重试，耗尽后才从合法动作中兜底。配置和上游错误向调用方报告。
  */
+import type { AiClient, AiDecisionRequest } from "./decision";
 import { createMockAiClient } from "./mock";
 import { buildPrompt } from "./prompt";
 import { PROMPT_COPY } from "./prompt-copy";
@@ -15,9 +16,7 @@ import {
 } from "./user-config";
 import { fromDisplaySeatNumber } from "../seat-number";
 import type {
-  AiClient,
   AiDecisionKind,
-  AiDecisionRequest,
   AiDecisionResult,
   RngFn,
 } from "../game/types";

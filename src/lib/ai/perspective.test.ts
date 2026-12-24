@@ -118,13 +118,13 @@ describe("上过的车", () => {
 
   it("你在一趟出过失败票的车上，会被提醒别人多半要拿这事问你", () => {
     const view = viewOf({ missionHistory: [mission(0, [0, 1, 2], 2)] });
-    expect(text(view)).toContain("你上过第 1 轮那趟车");
+    expect(text(view)).toContain("你上过 1 的任务队");
     expect(text(view)).toContain("2 张失败票");
   });
 
   it("车没出过失败票就不提", () => {
     const view = viewOf({ missionHistory: [mission(0, [0, 1, 2], 0)] });
-    expect(text(view)).not.toContain("那趟车");
+    expect(text(view)).not.toContain("你上过");
   });
 
   it("失败的车你不在上面也不提", () => {
@@ -134,21 +134,21 @@ describe("上过的车", () => {
 
   it("一直没上过车会被单独点出来", () => {
     const view = viewOf({ missionHistory: [mission(0, [1, 2, 3], 0)] });
-    expect(text(view)).toContain("一次都没上过车");
+    expect(text(view)).toContain("你还没有上过任务队");
   });
 
   it("一局都还没打完时不提「没上过车」——那时所有人都没上过", () => {
-    expect(text(viewOf({ missionHistory: [] }))).not.toContain("没上过车");
+    expect(text(viewOf({ missionHistory: [] }))).not.toContain("你还没有上过任务队");
   });
 });
 
 describe("在待表决的队伍里", () => {
   it("队伍带上了你就提示", () => {
-    expect(text(viewOf({ proposedTeam: [0, 1] }))).toContain("把你带上了");
+    expect(text(viewOf({ proposedTeam: [0, 1] }))).toContain("你在待表决的队伍里");
   });
 
   it("没带你就不提", () => {
-    expect(text(viewOf({ proposedTeam: [1, 2] }))).not.toContain("把你带上了");
+    expect(text(viewOf({ proposedTeam: [1, 2] }))).not.toContain("你在待表决的队伍里");
   });
 });
 

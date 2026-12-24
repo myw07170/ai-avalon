@@ -9,7 +9,8 @@ import { createMockAiClient } from "../mock";
 import { aiDecisionRequestSchema } from "../schema";
 import { runGame, type DecisionRecord } from "../orchestrator";
 import { usesBeliefs, usesRecent } from "./config";
-import { MEMORY_PRESETS } from "./presets";
+import { HISTORY_PRESETS, MEMORY_PRESETS } from "./presets";
+import type { HistoryTrace } from "./history";
 import { rewindMemory } from "./memory";
 
 function response(body: unknown) {
@@ -19,19 +20,31 @@ function response(body: unknown) {
 }
 
 describe("memory through the provider and engine", () => {
-  it.each(["none", "sliding_window", "structured", "hybrid", "mixed"] as const)(
-    "%s isolates reasoning and beliefs across every kind of decision", async preset => {
+  const matrix = Object.values(HISTORY_PRESETS).flatMap(({ harness }) =>
+    (["none", "sliding_window", "structured", "hybrid", "mixed"] as const).map(preset =>
+      ({ history: harness.context.history, preset })));
+  it.each(matrix)(
+    "$history.strategy / $preset isolates all five kinds of decision", async ({ history, preset }) => {
       const game = savedGame(31);
       const state = game.checkpoint.state;
       const markers = new Map<number, string>();
       const seen = new Set<AiDecisionKind>();
       const records: DecisionRecord[] = [];
+      const traces: HistoryTrace[] = [];
       let calls = 0;
       for (const p of state.players) p.persona = state.players[0]!.persona;
       const client: AiClient = {
         async decide(req) {
           const id = req.view.selfId;
           const strategy = req.harness?.memory?.strategy ?? "none";
+          expect(req.harness?.context?.history?.strategy ?? "full").toBe(history.strategy);
+          expect(traces.at(-1)).toMatchObject({ playerId: id, decisionKind: req.kind,
+            historyStrategy: history.strategy, originalSpeechCount: req.view.speeches.length });
+          expect(req.view).not.toHaveProperty("pending");
+          expect(req.view.missionHistory.every(m => !("cards" in m))).toBe(true);
+          if (history.strategy === "structured" && req.memory?.recent) {
+            expect(req.memory.recent.join("")).not.toMatch(/public proposal|public speech/);
+          }
           const marker = `private-${id}-${calls++}!`;
           const previous = markers.get(id);
           expect(aiDecisionRequestSchema.safeParse(JSON.parse(JSON.stringify(req))).success).toBe(true);
@@ -72,7 +85,8 @@ describe("memory through the provider and engine", () => {
       };
       const final = await runGame({
         state, client, rng: createRng(game.rngState), ...MEMORY_PRESETS[preset],
-        hooks: { onCheckpoint(cp, record) {
+        harness: { context: { history }, memory: MEMORY_PRESETS[preset].harness.memory },
+        hooks: { onHistoryTrace(trace) { traces.push(trace); }, onCheckpoint(cp, record) {
           if (record) {
             records.push(record);
             if (!record.auto) {
@@ -86,6 +100,8 @@ describe("memory through the provider and engine", () => {
       });
       expect(seen.size).toBe(5);
       expect(calls).toBe(records.filter(r => !r.auto).length);
+      expect(traces).toHaveLength(calls);
+      expect(JSON.stringify(traces)).not.toMatch(/private-|public speech|MERLIN|reasoning/);
       expect(JSON.stringify(final)).not.toContain("private-");
       const review = createSavedReviewSnapshot({ view: toSpectatorView(final), decisions: records, avatarSeed: 1 });
       expect(JSON.stringify(review)).not.toContain("strategy-private-");
@@ -97,6 +113,7 @@ describe("memory through the provider and engine", () => {
     const records: DecisionRecord[] = [];
     const calls = new Map<AiDecisionKind, number>();
     const prompts: string[] = [];
+    const traces: HistoryTrace[] = [];
     const client: AiClient = {
       async decide(req) {
         let tries = 0;
@@ -120,7 +137,10 @@ describe("memory through the provider and engine", () => {
       },
     };
     await runGame({ state: game.checkpoint.state, client, rng: createRng(game.rngState),
-      ...MEMORY_PRESETS.hybrid, maxRetries: 1, hooks: { onCheckpoint(_, record) { if (record) records.push(record); } } });
+      ...MEMORY_PRESETS.hybrid, maxRetries: 1, hooks: { onHistoryTrace(t) { traces.push(t); },
+        onCheckpoint(_, record) { if (record) records.push(record); } } });
+    expect(traces).toHaveLength(records.filter(r => !r.auto).length);
+    expect(prompts.length).toBeGreaterThan(traces.length);
     expect(prompts.join("")).not.toContain("never-save");
     expect(prompts.join("")).toContain("keep-this");
     expect(records.some(r => r.rescued)).toBe(true);
@@ -150,25 +170,32 @@ describe("memory lifecycle", () => {
       expect(seen.size).toBe(5);
     }
   });
-  it("restores returned and partially committed votes exactly once, even after JSON roundtrip", async () => {
+  it.each([2, 3] as const)("restores v%i returned and partially committed votes exactly once after JSON roundtrip", async version => {
     const snapshots = new Map<string, ActiveGameSnapshot>();
     const game = savedGame(21);
     const records: DecisionRecord[] = [];
     const rng = createRng(game.rngState);
+    const traces: HistoryTrace[] = [];
+    const history = version === 3 ? HISTORY_PRESETS.hybrid.harness.context.history : HISTORY_PRESETS.full.harness.context.history;
     const final = await runGame({
       state: game.checkpoint.state, rng, client: createMockAiClient(rng), isolatedRng: true,
-      clientForTurn: createMockAiClient, ...MEMORY_PRESETS.hybrid,
-      hooks: { onCheckpoint(checkpoint, record) {
+      clientForTurn: createMockAiClient, harness: { memory: MEMORY_PRESETS.hybrid.harness.memory, context: { history } },
+      harnessByPlayer: version === 3 ? { 1: { context: { history: { strategy: "sliding_window", windowSize: 1 } } } } : {},
+      hooks: { onHistoryTrace(t) { traces.push(t); }, onCheckpoint(checkpoint, record) {
         if (record) records.push(record);
         const batch = checkpoint.batch;
         const key = !batch ? checkpoint.state.phase :
           batch.base.phase + "-" + batch.cursor + "-" + batch.turns.filter(Boolean).length;
         if (snapshots.has(key)) return;
-        const raw = JSON.stringify({ ...game, schemaVersion: 2, checkpoint, decisions: records, rngState: rng.getState() });
+        const raw = JSON.stringify({ ...game, schemaVersion: version, checkpoint, decisions: records, rngState: rng.getState() });
         snapshots.set(key, parseActiveGameSnapshot(JSON.parse(raw)));
       } },
     });
     const expected = snapshots.get("GAME_OVER")!.checkpoint.memory!;
+    expect(traces).toHaveLength(records.filter(d => !d.auto).length);
+    for (const t of traces) {
+      expect(t.historyStrategy).toBe(version === 3 && t.playerId === 1 ? "sliding_window" : history.strategy);
+    }
     expect(expected.deltas.length).toBeGreaterThan(0);
     const baselineRng = createRng(game.rngState);
     expect(await runGame({ state: game.checkpoint.state, rng: baselineRng, client: createMockAiClient(baselineRng),
@@ -180,15 +207,21 @@ describe("memory lifecycle", () => {
       expect(JSON.stringify(summarizeActiveGame(saved))).not.toContain("memory");
       const restored = createRng(saved.rngState);
       const decisions = [...saved.decisions];
+      const remaining: HistoryTrace[] = [];
+      const pending = saved.checkpoint.batch!.turns.slice(saved.checkpoint.batch!.cursor)
+        .filter(t => t?.record && !t.record.auto).length;
       const resumed = await runGame({ state: saved.checkpoint.state, checkpoint: saved.checkpoint,
-        committedDecisions: saved.decisions, ...MEMORY_PRESETS.none, rng: restored,
+        committedDecisions: saved.decisions, ...HISTORY_PRESETS.structured, rng: restored,
         client: createMockAiClient(restored), clientForTurn: createMockAiClient, isolatedRng: true,
-        hooks: { onCheckpoint(cp, r) {
+        hooks: { onHistoryTrace(t) { remaining.push(t); }, onCheckpoint(cp, r) {
+          expect(cp.history).toEqual(saved.checkpoint.history);
           if (r) decisions.push(r);
           if (cp.state.phase === "GAME_OVER") expect(cp.memory).toEqual(expected);
         } },
       });
       expect(resumed).toEqual(final);
+      expect(remaining).toEqual(traces.slice(saved.decisions.filter(d => !d.auto).length + pending));
+      expect(restored.getState()).toBe(rng.getState());
       expect(decisions.map(d => d.memoryTrace)).toEqual(records.map(d => d.memoryTrace));
     }
     const tampered = structuredClone(snapshots.get("TEAM_VOTE-1-5")!);
@@ -202,13 +235,16 @@ describe("memory lifecycle", () => {
   it("provider failure never commits a decision", async () => {
     const game = savedGame();
     const statuses: string[] = [];
+    const traces: HistoryTrace[] = [];
     await expect(runGame({ state: game.checkpoint.state, rng: createRng(42),
       client: { async decide() { throw new Error("offline"); } },
       ...MEMORY_PRESETS.structured, hooks: {
         onCheckpoint(cp) { expect(cp.memory!.committedCount).toBe(0); },
+        onHistoryTrace(trace) { traces.push(trace); },
         onMemoryTrace(trace) { statuses.push(trace.memoryUpdateStatus); },
       } })).rejects.toThrow("offline");
     expect(statuses).toEqual(["discarded"]);
+    expect(traces).toHaveLength(1);
   });
 
   it("abort before reduce only reports a discarded update", async () => {

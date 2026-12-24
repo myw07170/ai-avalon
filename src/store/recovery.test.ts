@@ -1,7 +1,7 @@
 import { createStore } from "jotai";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryStorage, savedGame } from "@/lib/active-game/test-helpers";
-import { createConfig } from "@/lib/game";
+import { createConfig, createGame, createRng, makePlaceholderPersonas } from "@/lib/game";
 import { resolveGameHarnesses } from "@/lib/ai/harness/config";
 import { MEMORY_PRESETS } from "@/lib/ai/harness/presets";
 import * as production from "@/lib/ai/harness/production";
@@ -9,6 +9,7 @@ import { parseActiveGameSnapshot } from "@/lib/active-game/snapshot";
 import { localeAtom } from "@/i18n/locale-atom";
 import {
   initializeRecoveryAtom, disposeRecoveryAtom, beginGameAtom, recoverySummaryAtom, recoveryCheckedAtom, revealAllSeatsAtom,
+  openAssassinationPromptAtom, confirmEarlyAssassinationAtom,
   recoveryErrorAtom, aiModeAtom, runStatusAtom, gameStateAtom, runGameAtom, humanTurnAtom,
   saveAndExitAtom, resumeSavedGameAtom, submitActionAtom, userLlmConfigAtom, revealAtom,
   reviewDecisionsAtom, liveDecisionsAtom, paceMsAtom, togglePauseAtom, pausedAtom, advanceSpeechAtom, nextSpeechAtom, viewAtom,
@@ -36,6 +37,8 @@ describe("store recovery lifecycle", () => {
   it("pins the release memory for each seat at creation", async () => {
     await start();
     const snapshot = parseActiveGameSnapshot(JSON.parse(storage.getItem(key)!).snapshot);
+    expect(snapshot.schemaVersion).toBe(2);
+    expect(snapshot.checkpoint.history).toBeUndefined();
     expect(snapshot.checkpoint.memory?.configs).toEqual(
       production.resolveProductionHarnesses(5).map(config => config.memory),
     );
@@ -43,7 +46,9 @@ describe("store recovery lifecycle", () => {
 
   it("restores personal deltas independently of new defaults and spectator reveals", async () => {
     const release = vi.spyOn(production, "resolveProductionHarnesses")
-      .mockImplementationOnce(count => resolveGameHarnesses(count, MEMORY_PRESETS.hybrid.harness));
+      .mockImplementationOnce(count => resolveGameHarnesses(count, {
+        memory: MEMORY_PRESETS.hybrid.harness.memory, context: { history: { strategy: "hybrid", windowSize: 3 } },
+      }, { 1: { context: { history: { strategy: "structured" } } } }));
     try {
       await start(null);
     } finally {
@@ -54,6 +59,8 @@ describe("store recovery lifecycle", () => {
     await vi.waitFor(() => expect(store.get(nextSpeechAtom)?.enabled).toBe(true));
     store.set(togglePauseAtom);
     const before = read();
+    expect(before.schemaVersion).toBe(3);
+    expect(before.checkpoint.history?.configs[1]).toMatchObject({ strategy: "structured", windowSize: 3 });
     expect(before.checkpoint.memory?.configs.every(config => config.strategy === "hybrid")).toBe(true);
     expect(before.checkpoint.memory!.deltas.length).toBeGreaterThan(0);
     store.set(revealAllSeatsAtom);
@@ -62,12 +69,14 @@ describe("store recovery lifecycle", () => {
     const after = read();
     expect(after.revealedSeats).toHaveLength(5);
     expect(after.checkpoint.memory).toEqual(before.checkpoint.memory);
+    expect(after.checkpoint.history).toEqual(before.checkpoint.history);
     expect(JSON.stringify(after)).not.toContain('"debug"');
     store.set(disposeRecoveryAtom);
     store = createStore();
     await store.set(initializeRecoveryAtom, null);
     await store.set(resumeSavedGameAtom, { gameId: after.gameId });
     expect(read().checkpoint.memory).toEqual(after.checkpoint.memory);
+    expect(read().checkpoint.history).toEqual(before.checkpoint.history);
     expect(JSON.stringify(store.get(liveDecisionsAtom))).not.toContain("roleNotes");
     expect(JSON.stringify(store.get(liveDecisionsAtom))).not.toContain("memoryTrace");
     await store.set(saveAndExitAtom);
@@ -137,6 +146,34 @@ describe("store recovery lifecycle", () => {
     await run;
 
     expect(storage.getItem(key)).toBeNull();
+  });
+  it("keeps v3 history when an early assassination rewinds queued speech and memory", async () => {
+    const deal = { config: createConfig(5, { seed: 23 }), preferredHumanRole: "ASSASSIN" as const,
+      personas: makePlaceholderPersonas(4) };
+    const leader = createGame({ ...deal, humanSeat: 0, rng: createRng(23) }).currentLeaderId;
+    await store.set(initializeRecoveryAtom, null);
+    store.set(aiModeAtom, "mock");
+    store.set(paceMsAtom, 0);
+    const release = vi.spyOn(production, "resolveProductionHarnesses").mockImplementationOnce(count =>
+      resolveGameHarnesses(count, { context: { history: { strategy: "structured" } }, memory: { strategy: "hybrid" } }));
+    try {
+      await store.set(beginGameAtom, { ...deal, humanSeat: (leader + 2) % 5, avatarSeed: 44 });
+    } finally { release.mockRestore(); }
+    const run = store.set(runGameAtom);
+    await vi.waitFor(() => expect(store.get(nextSpeechAtom)).toEqual({ seq: 1, enabled: true }));
+    const read = () => parseActiveGameSnapshot(JSON.parse(storage.getItem(key)!).snapshot);
+    const before = read();
+    expect(before.schemaVersion).toBe(3);
+    expect(before.decisions).toHaveLength(2);
+    store.set(openAssassinationPromptAtom);
+    const strike = store.set(confirmEarlyAssassinationAtom);
+    await vi.waitFor(() => expect(store.get(humanTurnAtom)?.kind).toBe("ASSASSINATION"));
+    const after = read();
+    expect(after.checkpoint.history).toEqual(before.checkpoint.history);
+    expect(after.checkpoint.memory?.committedCount).toBe(1);
+    expect(after.checkpoint.state.speeches).toHaveLength(1);
+    await store.set(saveAndExitAtom);
+    await Promise.all([run, strike]);
   });
   it("restores queued speeches before asking a human to speak", async () => {
     // The first two turns are AI seats, followed by the human seat.

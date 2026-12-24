@@ -260,6 +260,8 @@ describe("Harness 穿过 HTTP 边界", () => {
   });
 
   it.each([null, { context: { includePersona: 0 } }, { prompt: "override" },
+    { context: { history: { strategy: "unknown" } } }, { context: { history: { windowSize: 0 } } },
+    { context: { history: { maxCompressedChars: 16001 } } }, { context: { history: { unexpected: 1 } } },
     { context: { maxRetries: 99 } }, { harnessByPlayer: {} },
   ])("非法配置在扣额和上游调用前返回 400 %j", async harness => {
     configureEnv();
@@ -272,6 +274,31 @@ describe("Harness 穿过 HTTP 边界", () => {
     expect(supabaseMocks.consumeAiCall).not.toHaveBeenCalled();
     expect(supabaseMocks.recordUserAiCall).not.toHaveBeenCalled();
     expect(provider.calls).toBe(0);
+  });
+
+  it("存档请求保留座位历史配置，经 Remote 和 POST 生成相同的压缩 Prompt", async () => {
+    configureEnv();
+    const provider = stubProvider(VOTE_JSON);
+    const state = voteState();
+    state.speeches = [0, 1].map(attempt => ({ seq: attempt, attempt, missionIndex: 0, playerId: 2,
+      phase: "PROPOSAL_DISCUSSION", content: attempt ? "最新发言" : "我反对。被压缩的旧原文" }));
+    const req: AiDecisionRequest<"VOTE"> = {
+      kind: "VOTE", locale: "zh", maxRetries: 0, view: toPlayerView(state, 2),
+      persona: state.players[2]!.persona!, legalActions: getLegalActions(state, 2),
+      harness: { context: { history: { strategy: "hybrid", windowSize: 1 } }, memory: { strategy: "sliding_window" } },
+      memory: { selfId: 2, recent: [JSON.stringify({ mission: 1, attempt: 1, kind: "SPEECH",
+        reasoning: "本人推理", action: { content: state.speeches[0]!.content } })] },
+    };
+    await createRemoteAiClient({ activeGameHeader: () => "handle",
+      fetchFn: (url, init) => POST(new Request(new URL(url, "http://localhost"), init)) }).decide(req);
+    expect(provider.calls).toBe(1);
+    const body = JSON.parse(String(provider.requests[0]!.body));
+    expect(body.messages).toEqual([{ role: "user", content: buildPrompt(req) }]);
+    expect(body.messages[0].content).toContain("我反对。");
+    expect(body.messages[0].content).toContain("最新发言");
+    expect(body.messages[0].content).toContain("本人推理");
+    expect(body.messages[0].content).not.toContain("被压缩的旧原文");
+    expect(body).not.toHaveProperty("harness");
   });
 
   it("存档请求保留 Persona 和 Perspective 限制", async () => {

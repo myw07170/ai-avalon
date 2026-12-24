@@ -110,6 +110,16 @@ function createPromptCopy(c: LocaleContent) {
       proposedTeam: (list: string) => fill(situation.proposedTeam, { list }),
       speakingOrder: (list: string) => fill(situation.speakingOrder, { list }),
     },
+    compactHistory: {
+      ...c.compactHistory,
+      mission: (id: string, leader: number, team: string, fails: number, succeeded: boolean) =>
+        fill(c.compactHistory.mission, { id, leader, team, fails,
+          result: succeeded ? history.missionSucceeded : history.missionFailed }),
+      proposal: (id: string, leader: number, team: string, result: string) =>
+        fill(c.compactHistory.proposal, { id, leader, team, result }),
+      votes: (approved: boolean, yes: string, no: string) =>
+        fill(c.compactHistory.votes, { yes, no, result: approved ? history.proposalApproved : history.proposalRejected }),
+    },
     history: {
       missionsEmpty: history.missionsEmpty,
       missionsTitle: history.missionsTitle,

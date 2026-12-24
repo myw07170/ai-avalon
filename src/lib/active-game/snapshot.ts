@@ -5,7 +5,7 @@ import type { DecisionRecord, RunCheckpoint } from "../ai/orchestrator";
 import { AI_SCHEMAS, aiDecisionKindSchema } from "../ai/schema";
 import { rolesToCounts } from "../game/config";
 import { memoryUpdateSchema, validTargets } from "../ai/harness/belief";
-import { usesBeliefs } from "../ai/harness/config";
+import { historyCheckpointSchema, usesBeliefs } from "../ai/harness/config";
 import { checkMemoryLog, memoryCheckpointSchema, memoryTraceSchema } from "../ai/harness/memory";
 import { eligible } from "../ai/harness/memory-context";
 import { userLlmConfigSchema } from "../ai/user-config";
@@ -61,10 +61,11 @@ const decisionSchema = z.object({
 }).transform((value) => value as DecisionRecord);
 
 export const activeGameSnapshotSchema = z.strictObject({
-  schemaVersion: z.union([z.literal(1), z.literal(2)]), gameId: z.string().uuid(), gameSessionId: z.string().uuid().nullable(),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]), gameId: z.string().uuid(), gameSessionId: z.string().uuid().nullable(),
   savedAt: z.string().datetime(),
   checkpoint: z.object({
     state: stateSchema, memory: memoryCheckpointSchema.optional(),
+    history: historyCheckpointSchema.optional(),
     batch: z.object({
       base: stateSchema, seats: z.array(seat).min(1).max(MAX_PLAYABLE_PLAYERS),
       turns: z.array(z.object({
@@ -94,8 +95,10 @@ export function parseActiveGameSnapshot(value: unknown): ActiveGameSnapshot {
 
 function validateSnapshot(value: unknown): ActiveGameSnapshot {
   const snapshot = activeGameSnapshotSchema.parse(value);
-  const { state, batch, memory } = snapshot.checkpoint;
-  if ((snapshot.schemaVersion === 2) !== !!memory) throw new Error("Incompatible memory version");
+  const { state, batch, memory, history } = snapshot.checkpoint;
+  if ((snapshot.schemaVersion >= 2) !== !!memory) throw new Error("Incompatible memory version");
+  if ((snapshot.schemaVersion === 3) !== !!history || (history && history.configs.length !== state.players.length))
+    throw new Error("Incompatible history version");
   const roles = rolesToCounts(state.config.roles);
   if (memory) checkMemoryLog(memory, snapshot.decisions, state.players.length, roles, snapshot.humanSeat);
   const checkState = (s: GameState) => {

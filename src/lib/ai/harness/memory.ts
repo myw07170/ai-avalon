@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PlayerId, RoleCounts } from "../../game/types";
+import type { PlayerId, RoleCounts, Speech } from "../../game/types";
 import type { DecisionRecord } from "../orchestrator";
 import type { PromptCopy } from "../prompt-copy";
 import { applyMemoryUpdate, memoryUpdateSchema, validTargets, type BeliefState, type MemoryUpdate } from "./belief";
@@ -70,8 +70,8 @@ export function restoreMemory(saved: MemoryCheckpoint, records: readonly Decisio
     beliefs[playerId] = applyMemoryUpdate(beliefs[playerId]!, update);
 
   return {
-    read(id: PlayerId, copy: PromptCopy) {
-      return buildMemoryContext(id, configs[id]!, copy, recent[id]!, beliefs[id]!);
+    read(id: PlayerId, copy: PromptCopy, verbatim?: readonly Speech[]) {
+      return buildMemoryContext(id, configs[id]!, copy, recent[id]!, beliefs[id]!, verbatim);
     },
     commit(record: DecisionRecord, update?: MemoryUpdate) {
       const { playerId, memoryTrace } = record;

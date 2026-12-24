@@ -4,7 +4,7 @@ Harness 负责组织一次 AI 决策所用的上下文。人设描述玩家通�
 
 ## 一次决策怎样完成
 
-1. [产品驱动](../../src/store/game.ts) 持有对局、随机流、暂停和存档状态，选择 Mock 或 Remote 客户端。新局按 `PRODUCTION_HARNESS` 固定各座位记忆配置，默认为 none。
+1. [产品驱动](../../src/store/game.ts) 持有对局、随机流、暂停和存档状态，选择 Mock 或 Remote 客户端。新局按 `PRODUCTION_HARNESS` 固定各座位[公开历史](./history.md)和记忆配置，默认为 full 和 none。
 2. [Orchestrator](../../src/lib/ai/orchestrator.ts) 在 `runGame` 开始时固定显式配置。引擎提供待行动座位、合法动作和各自的 `PlayerView`。并发玩家基于同一批次的初始状态做决定，看不到未结算票型。只有一个可枚举合法动作时仍自动提交。
 3. `takeTurn` 为 AI 构造请求，附上本人视图、本人静态人设、合法动作、决策类型、重试上限、语言和可选的本座位配置。[AI 请求类型](../../src/lib/ai/decision.ts) 扩展引擎已有的基础请求。引擎无需导入 Harness，客户端也拿不到整桌配置表。
 4. Mock 从合法候选和本人视图生成动作，按需模拟增量。Remote 将请求序列化到 `POST /api/ai`。[请求 Schema](../../src/lib/ai/schema.ts) 显式接收可选的 `harness` 和本人 `memory`，校验策略、预算及座位归属。服务端继续执行鉴权、会话校验、额度与超时限制，单独处理 BYOK。
@@ -14,7 +14,7 @@ Harness 负责组织一次 AI 决策所用的上下文。人设描述玩家通�
 ## 配置入口
 
 - [config.ts](../../src/lib/ai/harness/config.ts) 定义只读的 `HarnessConfig`、局部覆盖 `HarnessOverrides` 和兼容基线 `DEFAULT_HARNESS_CONFIG`。旧协议和省略字段的独立调用依赖这份基线。
-- [presets.ts](../../src/lib/ai/harness/presets.ts) 定义可复用的 `MEMORY_PRESETS`。每种预设显式固定上下文开关、记忆策略、窗口和预算。混合预设额外指定座位差异。
+- [presets.ts](../../src/lib/ai/harness/presets.ts) 定义可复用的 `HISTORY_PRESETS` 和 `MEMORY_PRESETS`。每种预设显式固定上下文开关、策略、窗口和预算。混合记忆预设额外指定座位差异。
 - [production.ts](../../src/lib/ai/harness/production.ts) 是网页新局的唯一选择入口。当前版本 `baseline-v1` 使用 `none`。选择随 Git 提交构建，恢复直接读取原快照。该选择控制正常建局流程，服务端仍按既有请求协议校验。
 
 独立实验从调用方传入 `harness` 与 `harnessByPlayer`。如需与正式版本对照，应显式取同一提交的 `PRODUCTION_HARNESS` 两个配置字段。产品代码不引用私有实验文件。相同种子可以固定开局条件，远端模型输出仍有随机性。
@@ -64,14 +64,20 @@ it("只关闭座位 3 的人设", async () => {
 | 关闭的字段 | 省略的内容 | 仍然保留 |
 | --- | --- | --- |
 | `context.includePersona` | 人设段、姓名、特征、说话风格、隐藏画像和入戏指令。身份首行和 Mock 发言改用无姓名模板。 | 座位、角色、阵营、能力、角色指南、游戏中的人设选择和原始存档。 |
-| `context.includePerspective` | 跳过 `buildPerspective`，不添加个人提示段。 | 身份知识、局势、公开任务结果、组队表决历史和发言原文。 |
+| `context.includePerspective` | 跳过 `buildPerspective`，不添加个人提示段。 | 身份知识、局势、公开任务结果、组队表决历史和历史策略选出的发言。 |
 
 两项都不控制游戏规则、信息投影、合法候选、输出格式或校验。开启 Perspective 时没有合适事实仍省略整个段落。Mock 没有个人提示生成步骤，切换 Perspective 不改变随机策略。
 
 Persona 开关作用于模型上下文与模板发言。浏览器到本应用 API 的原请求仍包含本人静态人设和视图中的显示名，以保持协议及兜底兼容。公开发言可能提到人名，或留下先前发言的风格线索，原文不会被改写。做消融时应从新局开始。
 
+## 公开历史进入 Prompt 的路径
+
+[历史模块](../../src/lib/ai/harness/history.ts) 从本座位 PlayerView 中读取已结算的任务、提议和公开发言。选择模块按提议划分新旧发言，提取原文片段，渲染模块通过双语语料把事实和玩家陈述分开。预算作用于已转义的摘录行。默认 full 保留原文及原有点名规则。
+
+压缩策略将最终可见的点名者交给 Perspective。Memory 独立选好本人的近期记录，再隐藏未保留原文的公开动作文本。驱动和 Prompt 入口复用同一检查，直接调用和远端请求均受保护。仅注册 `onHistoryTrace` 时驱动才额外计算对照指标。详见[历史管理与对照数据](./history.md)。
+
 ## 恢复与扩展
 
-[存档协议](../game-recovery.md) 版本 2 支持混合记忆策略，版本 1 固定为 none。只有 Persona、Perspective 的非默认配置仍限于无检查点的独立调用。模型输出的动作和记忆分开校验，增量在 reduce 成功后与提交游标同步写入。恢复时从同一快照的 decisions 和已提交增量重建。具体配置、调用和观测示例见[记忆管理](./memory.md)。
+[存档协议](../game-recovery.md) 版本 1 固定为 full 和 none。版本 2 固定 full 并支持混合记忆。版本 3 增加逐座位历史配置。Persona、Perspective 的非默认配置仍限于无检查点的独立调用。模型输出的动作和记忆分开校验，增量在 reduce 成功后与提交游标同步写入。恢复时从同一快照的 decisions 和已提交增量重建。具体配置、调用和观测示例见[记忆管理](./memory.md)。
 
 将来新增可切换策略时，先说明它需要哪些获准输入和怎样衡量收益，再增加实际可用的配置、默认值、组装逻辑及边界测试。若策略产生跨回合状态，先设计隔离、版本和恢复语义。具体安排见[路线图](./roadmap.md)。

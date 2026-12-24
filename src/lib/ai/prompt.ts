@@ -6,7 +6,8 @@ import type { AiDecisionRequest } from "./decision";
 import { ROLE_TEXT, type RoleText } from "@/i18n/roles";
 import { ROLE_ORDER, countEvil } from "../game/config";
 import { resolveHarnessConfig, usesBeliefs } from "./harness/config";
-import { renderMemory } from "./harness/memory-context";
+import { maskPastSpeech, renderMemory } from "./harness/memory-context";
+import { buildHistoryContext } from "./harness/history";
 import { buildPerspective } from "./perspective";
 import { PROMPT_COPY, type PromptCopy, type SectionKey } from "./prompt-copy";
 import {
@@ -18,10 +19,7 @@ import {
   type Persona,
   type PlayerId,
   type PlayerView,
-  type PublicMissionRecord,
-  type PublicProposalRecord,
   type Role,
-  type Speech,
 } from "../game/types";
 
 type AnyRequest = AiDecisionRequest<AiDecisionKind>;
@@ -204,97 +202,14 @@ function situationSection(view: PlayerView, copy: Copy): string {
   return section(copy, "situation", lines.join("\n"));
 }
 
-/** 任务记录只有失败票的数量，没有投票者——rules.md §4.3 的最后一条 */
-function missionLine(record: PublicMissionRecord, { c }: Copy): string {
-  return c.history.missionLine(
-    c.nth(record.missionIndex),
-    c.seat(record.leaderId),
-    c.seatList(record.team),
-    record.failCount,
-    record.succeeded,
-  );
-}
-
-function proposalLine(record: PublicProposalRecord, { c }: Copy): string {
-  const head = c.history.proposalHead(
-    c.nth(record.missionIndex),
-    record.attempt + 1,
-    c.seat(record.leaderId),
-    c.seatList(record.team),
-  );
-  if (record.forced) return c.history.proposalForced(head);
-  const ids = Object.keys(record.votes).map(Number);
-  const approved = ids.filter((id) => record.votes[id]);
-  const rejected = ids.filter((id) => !record.votes[id]);
-  return c.history.proposalResult(
-    head,
-    record.approved,
-    c.seatList(approved),
-    c.seatList(rejected),
-  );
-}
-
-function historySection(view: PlayerView, copy: Copy): string {
-  const { c } = copy;
-  const blocks: string[] = [];
-  blocks.push(
-    view.missionHistory.length === 0
-      ? c.history.missionsEmpty
-      : [
-          c.history.missionsTitle,
-          ...view.missionHistory.map((record) => missionLine(record, copy)),
-        ].join("\n"),
-  );
-  blocks.push(
-    view.proposalHistory.length === 0
-      ? c.history.proposalsEmpty
-      : [
-          c.history.proposalsTitle,
-          ...view.proposalHistory.map((record) => proposalLine(record, copy)),
-        ].join("\n"),
-  );
-  return section(copy, "history", blocks.join("\n"));
-}
-
-/** 给发言标记提议序号，以区分同轮被否决前后的讨论。 */
-function attemptLabel(speech: Speech, { c }: Copy): string {
-  return c.speeches.attempt(speech.attempt + 1);
-}
-
-/** 保留发言原文并标出模型所在座位的发言，防止模型把自己当作其他玩家。 */
-function speechLine(speech: Speech, selfId: PlayerId, copy: Copy): string {
-  const { c } = copy;
-  const round = c.nth(speech.missionIndex);
-  const seatText = c.seat(speech.playerId);
-  const who = speech.playerId === selfId ? c.selfMark(seatText) : seatText;
-  return c.speeches.line(
-    round,
-    attemptLabel(speech, copy),
-    c.phase[speech.phase],
-    who,
-    speech.content,
-  );
-}
-
-function speechSection(view: PlayerView, copy: Copy): string {
-  if (view.speeches.length === 0) {
-    return section(copy, "speeches", copy.c.speeches.empty);
-  }
-  return section(
-    copy,
-    "speeches",
-    view.speeches.map((speech) => speechLine(speech, view.selfId, copy)).join("\n"),
-  );
-}
-
 // ---------------------------------------------------------------------------
 // 本次决策
 // ---------------------------------------------------------------------------
 
 /** 视角只提供事实和公开范围，空视角省略整段。 */
-function perspectiveSection(view: PlayerView, copy: Copy): string | null {
+function perspectiveSection(view: PlayerView, copy: Copy, mentions?: PlayerId[]): string | null {
   const { c } = copy;
-  const hints = buildPerspective(view, c);
+  const hints = buildPerspective(view, c, mentions);
   if (hints.length === 0) return null;
   return section(
     copy,
@@ -484,9 +399,12 @@ function outputSection(req: AnyRequest, copy: Copy, update: boolean): string {
 
 /** 双语提示词使用同一段落结构。完整历史的长度与身份边界由测试覆盖。 */
 export function buildPrompt<K extends AiDecisionKind>(req: AiDecisionRequest<K>): string {
-  const { context: { includePersona, includePerspective }, memory } = resolveHarnessConfig(req.harness);
+  const { context: { includePersona, includePerspective, history }, memory } = resolveHarnessConfig(req.harness);
   const copy = copyOf(req);
   const { view } = req;
+  const context = buildHistoryContext(view, history, copy.c);
+  // Also enforce the boundary for direct calls and HTTP requests that bypass runGame.
+  const personal = req.memory && history.strategy !== "full" ? maskPastSpeech(req.memory, context.verbatim) : req.memory;
   return [
     rulesSection(view, copy),
     setupSection(view, copy),
@@ -494,11 +412,10 @@ export function buildPrompt<K extends AiDecisionKind>(req: AiDecisionRequest<K>)
     knowledgeSection(view, copy),
     includePersona ? personaSection(req.persona, copy) : null,
     situationSection(view, copy),
-    historySection(view, copy),
-    speechSection(view, copy),
+    context.text,
     // 没有角度可给时整段消失，所以这里要过滤掉 null
-    includePerspective ? perspectiveSection(view, copy) : null,
-    req.memory ? renderMemory(req.memory, memory, view.selfId, copy.c) : null,
+    includePerspective ? perspectiveSection(view, copy, context.mentionedBy) : null,
+    personal ? renderMemory(personal, memory, view.selfId, copy.c) : null,
     decisionSection(req, copy),
     outputSection(req, copy, usesBeliefs(memory.strategy)),
   ]

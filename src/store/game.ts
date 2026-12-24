@@ -36,6 +36,7 @@ import { AiError, type AiErrorCode } from "@/lib/ai/errors";
 import { createMockAiClient } from "@/lib/ai/mock";
 import type { AiClient } from "@/lib/ai/decision";
 import { resolveProductionHarnesses } from "@/lib/ai/harness/production";
+import { newHistoryCheckpoint } from "@/lib/ai/harness/config";
 import { newMemoryCheckpoint, rewindMemory } from "@/lib/ai/harness/memory";
 import {
   runGame,
@@ -98,7 +99,8 @@ function snapshotOf(get: Getter): ActiveGameSnapshot {
   });
   const checkpoint = get(checkpointAtom) ?? { state, batch: null };
   return {
-    schemaVersion: checkpoint.memory ? 2 : 1, gameId: get(activeGameIdAtom)!, gameSessionId: get(gameSessionIdAtom), savedAt: new Date().toISOString(),
+    schemaVersion: checkpoint.history ? 3 : checkpoint.memory ? 2 : 1,
+    gameId: get(activeGameIdAtom)!, gameSessionId: get(gameSessionIdAtom), savedAt: new Date().toISOString(),
     checkpoint: { ...checkpoint, batch: checkpoint.batch ? {
       ...checkpoint.batch, turns: checkpoint.batch.turns.map(turn => turn ? { ...turn, record: turn.record ? compact(turn.record) : null } : null),
     } : null }, decisions: get(decisionsAtom).map(compact),
@@ -939,7 +941,7 @@ export const createGameAtom = atom(null, (_get, set, input: CreateGameInput) => 
     set(gameLocaleAtom, _get(localeAtom));
     set(gameAiModeAtom, _get(aiModeAtom));
     const harnesses = resolveProductionHarnesses(config.playerCount);
-    set(checkpointAtom, { state, batch: null, memory: newMemoryCheckpoint(harnesses) });
+    set(checkpointAtom, { state, batch: null, memory: newMemoryCheckpoint(harnesses), history: newHistoryCheckpoint(harnesses) });
     set(mySeatAtom, humanSeat);
     set(gameSessionIdAtom, input.gameSessionId ?? null);
     set(gameUserLlmConfigAtom, input.userLlmConfig ?? null);
@@ -1139,8 +1141,8 @@ export const confirmEarlyAssassinationAtom = atom(null, (get, set) => {
   set(thinkingAtom, EMPTY_THINKING);
   set(errorSourceAtom, null);
   set(gameStateAtom, next);
-  const memory = get(checkpointAtom)?.memory;
-  set(checkpointAtom, { state: next, batch: null,
+  const { memory, history } = get(checkpointAtom) ?? {};
+  set(checkpointAtom, { state: next, batch: null, history,
     ...(memory ? { memory: rewindMemory(memory, get(decisionsAtom).length) } : {}) });
   // The driver persists its new checkpoint before asking the assassin for a target.
   set(runStatusAtom, "ready");

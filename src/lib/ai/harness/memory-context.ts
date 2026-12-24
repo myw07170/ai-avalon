@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_PLAYERS } from "../../game/config";
-import type { GameAction, PlayerId, PlayerView } from "../../game/types";
+import type { GameAction, PlayerId, PlayerView, Speech } from "../../game/types";
 import { toDisplaySeatNumber as seat } from "../../seat-number";
 import type { DecisionRecord } from "../orchestrator";
 import type { PromptCopy } from "../prompt-copy";
@@ -34,6 +34,25 @@ export const memoryContextSchema = z.strictObject({
   belief: jsonLine.optional(),
 });
 export type MemoryContext = z.infer<typeof memoryContextSchema>;
+
+/** Apply after memory selection. Only an exact public action still shown verbatim can carry its text. */
+export function maskPastSpeech(data: MemoryContext, verbatim: readonly Speech[]): MemoryContext {
+  if (!data.recent) return data;
+  const recent = data.recent.map(line => {
+    const entry: z.infer<typeof recentLine> = JSON.parse(line);
+    const { action, kind, mission, attempt } = entry;
+    if (!("statement" in action || "content" in action)) return line;
+    const phase = "statement" in action ? "TEAM_BUILDING" : "PROPOSAL_DISCUSSION";
+    const text = "statement" in action ? action.statement : action.content;
+    if (!text || verbatim.some(s => s.playerId === data.selfId && s.phase === phase &&
+      kind === (s.phase === "TEAM_BUILDING" ? "TEAM_PROPOSAL" : "SPEECH") &&
+      s.missionIndex + 1 === mission && s.attempt + 1 === attempt && s.content === text)) return line;
+    if ("statement" in action) action.statement = "";
+    else action.content = "";
+    return JSON.stringify(entry);
+  });
+  return { ...data, recent };
+}
 
 export function validBeliefLine(line: string, view: PlayerView) {
   return validLine(line, data => {
@@ -104,7 +123,7 @@ function fitBelief(state: BeliefState, limit: number) {
 }
 
 export function buildMemoryContext(selfId: PlayerId, config: MemoryConfig, copy: PromptCopy,
-  entries: readonly string[], state: BeliefState) {
+  entries: readonly string[], state: BeliefState, verbatim?: readonly Speech[]) {
   const data: MemoryContext = { selfId };
   let truncated = false;
   if (usesBeliefs(config.strategy)) {
@@ -127,9 +146,10 @@ export function buildMemoryContext(selfId: PlayerId, config: MemoryConfig, copy:
     if (recent.length) data.recent = recent;
     truncated ||= recent.length < available;
   }
-  const body = blocks(data, copy).body;
+  const memory = verbatim ? maskPastSpeech(data, verbatim) : data;
+  const body = blocks(memory, copy).body;
   return {
-    memory: body ? data : undefined,
+    memory: body ? memory : undefined,
     metrics: {
       memoryStrategy: config.strategy, memoryWindowSize: config.windowSize,
       availableMemoryEntries: available, injectedMemoryEntries: data.recent?.length ?? 0,

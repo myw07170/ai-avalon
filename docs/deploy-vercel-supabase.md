@@ -107,7 +107,10 @@ The [new-game preset](../src/lib/ai/harness/production.ts) belongs to the releas
 Change its ID and preset together with the [release test](../src/lib/ai/harness/production.test.ts).
 Verify both a new game and recovery of an existing game. To revert a preset, restore
 the earlier selection on a build that can read current saves. Older clients that only
-understand version 1 cannot reopen version 2 saves.
+understand version 1 cannot reopen version 2 saves. The default release still writes
+version 2. Any non-default per-seat history setting requires version 3. Deploy a reader
+that supports version 3 before enabling such a preset and retain that support on rollback.
+The storage key and JSONB container are unchanged. See [history settings](./harness/history.md).
 
 Production environment variables:
 

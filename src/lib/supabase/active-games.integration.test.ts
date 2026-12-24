@@ -5,7 +5,7 @@ import { savedGame } from "../active-game/test-helpers";
 import type { ActiveGameEnvelope, ActiveGameSnapshot } from "../active-game/snapshot";
 import { runGame, type DecisionRecord } from "../ai/orchestrator";
 import { createMockAiClient } from "../ai/mock";
-import { resolveGameHarnesses } from "../ai/harness/config";
+import { newHistoryCheckpoint, resolveGameHarnesses } from "../ai/harness/config";
 import { MEMORY_PRESETS } from "../ai/harness/presets";
 import { newMemoryCheckpoint } from "../ai/harness/memory";
 import { createRng } from "../game";
@@ -449,10 +449,12 @@ describe("active game SQL and authenticated routes", () => {
     const invalid = { ...first.snapshot, schemaVersion: 99 };
     expect((await PUT(request("PUT", { handle: first.handle, snapshot: invalid }))).status).toBe(400);
   });
-  it("round trips mixed strategies and pending deltas through JSONB and authenticated takeover", async () => {
+  it.each([2, 3] as const)("round trips v%i mixed strategies and pending deltas through JSONB and authenticated takeover", async version => {
     const snapshot = savedGame();
     const { harness, harnessByPlayer } = MEMORY_PRESETS.mixed;
-    snapshot.schemaVersion = 2;
+    snapshot.schemaVersion = version;
+    if (version === 3) snapshot.checkpoint.history = newHistoryCheckpoint(resolveGameHarnesses(5,
+      { context: { history: { strategy: "hybrid" } } }, { 1: { context: { history: { strategy: "full" } } } }));
     snapshot.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5, harness, harnessByPlayer));
     const first = (await startActiveGame(user, { snapshot, writerId: crypto.randomUUID() }))!;
     const rng = createRng(snapshot.rngState);
@@ -477,6 +479,7 @@ describe("active game SQL and authenticated routes", () => {
     expect(resumed.status).toBe(200);
     const restored: ActiveGameEnvelope = await resumed.json();
     expect(restored.snapshot.checkpoint.memory).toEqual(saved!.checkpoint.memory);
+    expect(restored.snapshot.checkpoint.history).toEqual(snapshot.checkpoint.history);
     expect(restored.snapshot.checkpoint.batch!.turns.map(t => t?.pendingUpdate))
       .toEqual(saved!.checkpoint.batch!.turns.map(t => t?.pendingUpdate));
   });

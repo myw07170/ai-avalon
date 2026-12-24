@@ -27,7 +27,13 @@ import {
   type RngFn,
 } from "../game/types";
 import {
-  hasDefaultContext,
+  hasDefaultContextSwitches,
+  DEFAULT_HARNESS_CONFIG,
+  usesRecent,
+  historyCheckpointSchema,
+  newHistoryCheckpoint,
+  requestHarness,
+  type HistoryCheckpoint,
   usesBeliefs,
   resolveGameHarnesses,
   resolveHarnessConfig,
@@ -40,6 +46,8 @@ import { validateMemoryUpdate, type MemoryUpdate } from "./harness/belief";
 import { checkMemoryLog, newMemoryCheckpoint, restoreMemory, type MemoryCheckpoint, type MemoryTrace } from "./harness/memory";
 import { PROMPT_COPY } from "./prompt-copy";
 import type { buildMemoryContext } from "./harness/memory-context";
+import { historyTrace, type HistoryTrace } from "./harness/history";
+import { selectSpeeches } from "./harness/history-selection";
 import { createMockAiClient } from "./mock";
 import { limitAiSpeech } from "./public-speech";
 import { createRemoteAiClient } from "./remote";
@@ -176,6 +184,7 @@ export interface DecisionRecord {
 }
 
 export interface OrchestratorHooks {
+  onHistoryTrace?: (trace: HistoryTrace) => void;
   onMemoryTrace?: (trace: MemoryTrace & { playerId: PlayerId; decisionKind: AiDecisionKind }) => void;
   /** Durable boundary, including answers received before a concurrent batch commits. */
   onCheckpoint?: (checkpoint: RunCheckpoint, committed?: DecisionRecord) => void | Promise<void>;
@@ -236,6 +245,7 @@ export interface Turn {
 }
 
 export interface RunCheckpoint {
+  history?: HistoryCheckpoint;
   memory?: MemoryCheckpoint;
   state: GameState;
   batch: {
@@ -252,7 +262,7 @@ async function takeTurn(
   playerId: PlayerId,
   options: RunGameOptions,
   harness?: HarnessConfig,
-  readMemory?: () => ReturnType<typeof buildMemoryContext>,
+  readMemory?: (verbatim?: Readonly<PlayerView["speeches"]>) => ReturnType<typeof buildMemoryContext>,
 ): Promise<Turn> {
   const legalActions = getLegalActions(state, playerId);
   const first = legalActions[0];
@@ -293,12 +303,14 @@ async function takeTurn(
     return { action: first, record: autoRecord(state, playerId, kind, first) };
   }
 
-  const personal = readMemory?.();
+  const history = (harness ?? DEFAULT_HARNESS_CONFIG).context.history;
+  const personal = readMemory?.(harness && usesRecent(harness.memory.strategy) && history.strategy !== "full"
+    ? selectSpeeches(view.speeches, history).verbatim : undefined);
   const request: AiDecisionRequest<AiDecisionKind> = {
     kind,
     view,
     persona: requirePersona(state, playerId),
-    ...(harness ? { harness: harness.memory.strategy === "none" ? { context: harness.context } : harness } : {}),
+    ...(harness ? { harness: requestHarness(harness) } : {}),
     ...(personal?.memory ? { memory: personal.memory } : {}),
     legalActions,
     maxRetries: options.maxRetries ?? DEFAULT_MAX_RETRIES,
@@ -306,6 +318,7 @@ async function takeTurn(
     // remote.ts 的 JSON.stringify(req)，locale 就此免费随行到 /api/ai
     locale: options.locale ?? "zh",
   };
+  options.hooks?.onHistoryTrace?.(historyTrace(view, history, PROMPT_COPY[request.locale], kind));
   const startedAt = performance.now();
   const answer = await options.client.decide(request).catch(error => {
     if (personal) options.hooks?.onMemoryTrace?.({
@@ -434,21 +447,27 @@ export async function runGame(options: RunGameOptions): Promise<GameState> {
   let state = options.checkpoint?.state ?? options.state;
   const explicit = options.harness !== undefined || options.harnessByPlayer !== undefined;
   const requested = explicit ? resolveGameHarnesses(state.players.length, options.harness, options.harnessByPlayer) : undefined;
-  if ((options.checkpoint || hooks?.onCheckpoint) && requested?.some(config => !hasDefaultContext(config))) {
-    throw new Error("非默认 Harness 仅支持不读取或保存检查点的对局");
+  if ((options.checkpoint || hooks?.onCheckpoint) && requested?.some(config => !hasDefaultContextSwitches(config))) {
+    throw new Error("非默认 Persona 和 Perspective 仅支持不读取或保存检查点的对局");
   }
   const saved = options.checkpoint ? structuredClone(options.checkpoint.memory) :
     requested ? newMemoryCheckpoint(requested) : undefined;
   const records = options.committedDecisions ?? [];
   if (saved) checkMemoryLog(saved, records, state.players.length, rolesToCounts(state.config.roles),
     state.players.find(p => p.isHuman)?.id ?? null);
-  const harnesses = options.checkpoint ? saved?.configs.map(memory => resolveHarnessConfig({ memory })) : requested;
+  const history = options.checkpoint ? historyCheckpointSchema.optional().parse(options.checkpoint.history) :
+    requested && newHistoryCheckpoint(requested);
+  if (history && (!saved || history.configs.length !== state.players.length)) throw new Error("Invalid history checkpoint");
+  const harnesses = options.checkpoint ? saved?.configs.map((memory, id) =>
+    resolveHarnessConfig({ memory, context: { history: history?.configs[id] } })) : requested;
   const memory = saved && restoreMemory(saved, records);
   let batch = options.checkpoint?.batch ? structuredClone(options.checkpoint.batch) : null;
   const checkpoint = (committed?: DecisionRecord) => {
     signal?.throwIfAborted();
     // Never hand hooks a batch that in-flight promises can subsequently mutate.
-    return hooks?.onCheckpoint?.(structuredClone({ state, batch, ...(saved ? { memory: saved } : {}) }), committed);
+    return hooks?.onCheckpoint?.(structuredClone({
+      state, batch, ...(saved ? { memory: saved } : {}), ...(history ? { history } : {}),
+    }), committed);
   };
 
   const trace = (record: DecisionRecord | null | undefined, discarded = false) => {
@@ -501,7 +520,7 @@ export async function runGame(options: RunGameOptions): Promise<GameState> {
         const turnRng = currentBatch.seeds ? createRng(currentBatch.seeds[index]!) : rng;
         const turn = await takeTurn(currentBatch.base, playerId, {
           ...options, rng: turnRng, client: options.clientForTurn?.(turnRng) ?? options.client,
-        }, harnesses?.[playerId], memory && (() => memory.read(playerId, PROMPT_COPY[locale])));
+        }, harnesses?.[playerId], memory && (verbatim => memory.read(playerId, PROMPT_COPY[locale], verbatim)));
         if (!accepting || signal?.aborted) trace(turn.record, true);
         signal?.throwIfAborted();
         if (!accepting) return;

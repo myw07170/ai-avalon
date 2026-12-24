@@ -16,7 +16,7 @@ import {
   readProviderConfig,
 } from "@/lib/ai/client";
 import { AiError, type AiErrorCode } from "@/lib/ai/errors";
-import { hasDefaultContext, resolveHarnessConfig } from "@/lib/ai/harness/config";
+import { hasDefaultContextSwitches, resolveHarnessConfig } from "@/lib/ai/harness/config";
 import { aiDecisionRequestSchema } from "@/lib/ai/schema";
 import { AuthError, requireAuthenticatedUser } from "@/lib/supabase/auth";
 import { isAuthRequired } from "@/lib/supabase/config";
@@ -83,7 +83,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const { userLlmConfig, ...requestData } = parsed.data;
-  if (request.headers.has("X-Active-Game") && !hasDefaultContext(resolveHarnessConfig(requestData.harness))) {
+  if (request.headers.has("X-Active-Game") && !hasDefaultContextSwitches(resolveHarnessConfig(requestData.harness))) {
     return fail(400, "BAD_REQUEST", "进行中存档只支持默认人设和视角设置", responseHeaders);
   }
 

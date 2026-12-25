@@ -1,0 +1,52 @@
+:root {
+  --ink: #102c43;
+  --muted: #486074;
+  --accent: #125acf;
+  --line: #cedeea;
+  --wash: #eaf3ff;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  background: #f8fbfe;
+  color: var(--ink);
+}
+
+body, h1, h2, h3, p, ul { margin: 0; }
+main { width: min(1080px, 88%); margin: auto; padding-bottom: 4rem; }
+header, .intro { display: flex; align-items: center; justify-content: space-between; }
+header { border-bottom: 1px solid var(--line); padding: 1.6rem 0; font-weight: 600; }
+.mode, code, .phase, .table { font-family: Consolas, "Courier New", monospace; }
+.mode { background: var(--wash); border-radius: 2rem; color: var(--accent); padding: .4rem 1rem; }
+.intro { padding: clamp(3rem, 7vw, 6rem) 0; gap: 2rem; }
+.phase { color: var(--accent); font-size: .83rem; font-weight: 600; }
+h1 {
+  font: 700 clamp(2.5rem, 6.1vw, 5.3rem)/1.05 "Trebuchet MS", sans-serif;
+  letter-spacing: -.065em;
+  margin: 1.1rem 0;
+}
+em { font-style: normal; color: var(--accent); }
+p { line-height: 1.6; color: var(--muted); max-width: 32rem; }
+.intro h2 { font-size: .94rem; margin: 2rem 0 .8rem; font-weight: 600; }
+code { background: var(--ink); color: white; padding: .8rem 1.2rem; border-radius: .5rem; display: inline-block; }
+code::before { content: "> "; color: #94c9ff; }
+.table {
+  width: 36%;
+  flex: none;
+  color: var(--accent);
+  background: radial-gradient(circle, var(--wash) 60%, transparent 60.3%);
+}
+.roadmap { border-top: 1px solid var(--line); padding-top: 2rem; }
+.roadmap h2 { font-size: 1.35rem; letter-spacing: -.03em; }
+ul { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2rem; list-style: none; padding: 1.7rem 0 0; }
+h3 { font-size: 1.05rem; margin: .55rem 0; }
+li p { font-size: .94rem; }
+
+@media (max-width: 850px) {
+  ul { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 640px) {
+  header { font-size: .87rem; }
+  .intro { flex-direction: column; align-items: start; padding-bottom: 2rem; }
+  .table { width: min(68%, 240px); align-self: center; }
+}
+@media (max-width: 480px) {
+  ul { grid-template-columns: 1fr; gap: 1.4rem; }
+}

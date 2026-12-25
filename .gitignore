@@ -42,6 +42,21 @@ yarn-error.log*
 # 样板文件不含任何密钥，必须入库
 !.env.local.example
 
+# Local research environment
+/lab-data/
+/lab/node_modules/
+/lab/.pnpm-store/
+/lab/dist/
+/lab/coverage/
+/lab/.vite/
+/lab/.cache/
+/lab/**/*.log
+/lab/**/*.sqlite*
+/lab/**/*.db
+/lab/exports/
+/lab/**/.env*
+!/lab/.env.example
+
 # vercel
 .vercel
 

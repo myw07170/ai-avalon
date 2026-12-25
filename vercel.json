@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "fluid": true,
+  "ignoreCommand": "node scripts/vercel-ignore.mjs",
   "git": {
     "deploymentEnabled": {
       "exp/**": false

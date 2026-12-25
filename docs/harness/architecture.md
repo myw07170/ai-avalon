@@ -4,6 +4,8 @@
 
 ## 正式产品与研究实验
 
+本地实验入口、依赖隔离和单局 Mock 验证见 [Lab 架构](../lab/architecture.md)。
+
 | 入口 | 在哪里选择 Harness | 选择何时生效 |
 | --- | --- | --- |
 | 正式网页 | [production.ts](../../src/lib/ai/harness/production.ts) 随发布提交固定一个版本，当前为 `reflective-experience-v1` | 所有新局使用该版本。恢复旧局时读取存档中的历史、记忆和经验配置 |

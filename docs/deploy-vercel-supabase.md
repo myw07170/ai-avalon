@@ -96,6 +96,22 @@ Use:
 - Production Branch: `main` or your chosen release branch
 - Build Command: `pnpm build`
 
+Authenticated Vercel production builds run [a database check](../scripts/check-deployment.mjs)
+before Next.js builds the application. It verifies the server key, the presence of
+`EXPERIENCE_CRON_SECRET`, read access to the v5 game and experience RPCs, and access
+to the frozen snapshot table. The probe uses a random UUID and never starts a session.
+Keep Vercel system environment variables enabled and use the package build command.
+Local and preview builds skip the production check. Verify the scheduler separately
+as described under [Experience](#experience).
+
+If the check fails, compare the linked project's migration history with the release
+and inspect the pending changes before applying them. In particular, review credit
+defaults independently. After an incomplete rollout, check for active v5 games missing
+their frozen library. Installing the migration only freezes new games. For an untouched
+deal in SETUP with no batch, decisions or AI calls, restore the missing snapshot from
+the owner's original library if its state at deal time is known. Preserve the original
+session and any existing snapshot.
+
 ### Harness releases
 
 Each release commit selects **one Harness version for all new web games** in

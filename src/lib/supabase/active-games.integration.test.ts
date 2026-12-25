@@ -33,7 +33,7 @@ import { POST as voiceRoute } from "@/app/api/tts/route";
 import { POST as startRoute } from "@/app/api/game-sessions/route";
 import { enabled, type Entry, type Strategy } from "../ai/harness/experience/model";
 import { command as exp, libraryRepository, manage } from "./experience";
-import { runBatch } from "./learning";
+import { runBatch, runDue } from "./learning";
 import {
   startActiveGame, verifyActiveGameRequest, authorizeActiveGameAiCall,
   finishActiveGameFromReviewRequest, finishActiveGame, saveActiveGame,
@@ -111,16 +111,23 @@ const tactic: Strategy = {
   actions: ["SPEECH"],
   tags: [],
 };
-async function play(seed: number, onEntry?: (e: Entry | undefined, role: string) => void) {
+async function play(seed: number, onEntry?: (e: Entry | undefined, role: string) => void, source: "user" | "platform" = "user") {
   const initial = savedGame(seed);
   for (const p of initial.checkpoint.state.players)
     if (p.persona) p.persona.name = "persona-" + seed + "-" + p.id;
   initial.aiMode = "remote";
   initial.schemaVersion = 5;
-  initial.model = { model: "offline", provider: "custom", baseUrl: "https://offline.invalid" };
-  initial.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5));
+  initial.model = source === "user" ? { model: "offline", provider: "custom", baseUrl: "https://offline.invalid" } : null;
+  const configs = source === "platform" ? resolveProductionHarnesses(5) : resolveGameHarnesses(5);
+  initial.checkpoint.memory = newMemoryCheckpoint(configs);
+  if (source === "platform") initial.checkpoint.history = newHistoryCheckpoint(configs);
   initial.checkpoint.experience = { ref: initial.gameId, configs: Array(5).fill(enabled) };
-  const game = (await startActiveGame(user, { snapshot: initial, writerId: crypto.randomUUID() }))!;
+  const input = { snapshot: initial, writerId: crypto.randomUUID() };
+  const game = (await startActiveGame(user, input))!;
+  if (source === "platform") {
+    expect(game.library).toEqual({ revision: 0, entries: [], generations: {} });
+    expect((await startActiveGame(user, input))?.snapshot.gameSessionId).toBe(game.snapshot.gameSessionId);
+  }
   const { snapshot, library } = game;
   expect(library).toBeDefined();
   const rng = createRng(snapshot.rngState);
@@ -141,17 +148,17 @@ async function play(seed: number, onEntry?: (e: Entry | undefined, role: string)
             user,
             snapshot.gameSessionId!,
             JSON.stringify(game.handle),
-            "user",
-            { ...req, userLlmConfig: { ...initial.model!, apiKey: "offline-only" } },
+            source,
+            initial.model ? { ...req, userLlmConfig: { ...initial.model, apiKey: "offline-only" } } : req,
           );
           await expect(
-            authorizeActiveGameAiCall(user, snapshot.gameSessionId!, JSON.stringify(game.handle), "user", {
+            authorizeActiveGameAiCall(user, snapshot.gameSessionId!, JSON.stringify(game.handle), source, {
               ...req,
               experience: [{ ...tactic, id: crypto.randomUUID() }],
             }),
           ).rejects.toThrow("GAME_CONFLICT");
           await expect(
-            authorizeActiveGameAiCall(user, snapshot.gameSessionId!, JSON.stringify(game.handle), "user", {
+            authorizeActiveGameAiCall(user, snapshot.gameSessionId!, JSON.stringify(game.handle), source, {
               ...req,
               view: { ...req.view, selfId: 100 },
             }),
@@ -182,6 +189,32 @@ async function play(seed: number, onEntry?: (e: Entry | undefined, role: string)
   await finishActiveGame(user, game.handle);
   return snapshot.gameSessionId!;
 }
+it("starts a production v5 game once and runs platform learning without charging again", async () => {
+  await db.query("update public.user_credits set games_remaining=1 where user_id=$1", [user]);
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const data = JSON.parse(JSON.parse(String(init.body)).messages[1].content);
+    const result = data.findings ? { operations: [] } : { analysis: "offline", feedback: [], proposals: [] };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] });
+  });
+  vi.stubEnv("LLM_PROVIDER", "openai");
+  vi.stubEnv("LLM_BASE_URL", "https://offline.invalid");
+  vi.stubEnv("LLM_MODEL", "offline");
+  vi.stubEnv("LLM_API_KEY", "offline-only");
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const id = await play(42, undefined, "platform");
+    await runDue();
+    await runDue();
+    expect(await exp(user, "status", { id })).toMatchObject({ stage: "complete" });
+    expect(fetcher).toHaveBeenCalledTimes(6);
+    const { rows } = await db.query(`select games_remaining, ai_calls_used from public.user_credits
+      join public.game_sessions using (user_id) where user_id=$1`, [user]);
+    expect(rows).toEqual([{ games_remaining: 0, ai_calls_used: 1 }]);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+}, 30000);
 it("learns once, locks, transfers Merlin strategy and disables across three v5 games", async () => {
   const key = "temporary-key-only";
   const fetcher = vi.fn(async (_url: string, init: RequestInit) => {

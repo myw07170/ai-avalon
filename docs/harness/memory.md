@@ -2,17 +2,19 @@
 
 ## 切换新局预设
 
-正式发布时，在 [production.ts](../../src/lib/ai/harness/production.ts) 更新 `PRODUCTION_HARNESS` 的版本名与展开的[预设](../../src/lib/ai/harness/presets.ts)，同步更新[完整配置测试](../../src/lib/ai/harness/production.test.ts)。发布包需重新构建。继续旧局会采用其原有配置。实验直接传参给 `runGame`，无需修改发布选择。
+正式新局从 [预设](../../src/lib/ai/harness/presets.ts) 取 `MEMORY_PRESETS.reflective_hybrid.harness.memory`，保留最近 5 次有效决策。近期心证、结构化认知与记忆总预算分别为 1500、3000 和 4500 个 Unicode 码点。
+
+正式发布时，在 [production.ts](../../src/lib/ai/harness/production.ts) 更新版本名与预设组合，同步更新[完整配置测试](../../src/lib/ai/harness/production.test.ts)，重新构建。旧局沿用原配置。实验直接传参给 `runGame`。
 
 | 预设 | 近期心证 | 当前认知 | 同步输出增量 |
 | --- | --- | --- | --- |
-| `MEMORY_PRESETS.none`（默认） | 无 | 无 | 否 |
+| `MEMORY_PRESETS.none`（兼容基线） | 无 | 无 | 否 |
 | `MEMORY_PRESETS.sliding_window` | 有 | 无 | 否 |
 | `MEMORY_PRESETS.structured` | 无 | 有 | 是 |
 | `MEMORY_PRESETS.hybrid` | 有 | 有 | 是 |
 | `MEMORY_PRESETS.mixed` | 按座位 | 按座位 | 按座位 |
 | `MEMORY_PRESETS.reflective_structured` | 无 | 有，含社会推理 | 是 |
-| `MEMORY_PRESETS.reflective_hybrid` | 有 | 有，含社会推理 | 是 |
+| `MEMORY_PRESETS.reflective_hybrid`（正式默认） | 有 | 有，含社会推理 | 是 |
 
 两套反思预设开启 `memory.reflection: "social_v1"`。详见[双向判断、发言预测及终局复盘](./social-reasoning.md)。下文的原始认知协议与预算顺序适用于未启用反思的策略。
 
@@ -125,7 +127,7 @@ const mixed = {
 
 ## 保存、观测与成本
 
-版本 2 存档将逐座位配置、已提交记录总数和稀疏增量保存在 checkpoint.memory。增量索引指向同份快照的 decisions。恢复运行需同时传入 `checkpoint` 和 `committedDecisions: snapshot.decisions`。版本 1 永远沿用 none。真人提前刺杀会同时截去界面尚未播放的决策与对应增量。
+版本 2 至 5 的存档将逐座位配置、已提交记录总数和稀疏增量保存在 checkpoint.memory。增量索引指向同份快照的 decisions。恢复运行需同时传入 `checkpoint` 和 `committedDecisions: snapshot.decisions`。版本 1 永远沿用 none。真人提前刺杀会同时截去界面尚未播放的决策与对应增量。
 
 只在驱动层持有完整存档。存档继续沿用浏览器本机或账号云端私有恢复通道。浏览器持有游戏状态，具备本机调试权限的人仍可查看本机数据。观战、复盘和公开摘要不提供原始增量。仅在终局揭晓后，反思座位的判断变化、预测及反馈可进入复盘。生产日志不打印记忆，放弃或结束后不跨局继承。
 

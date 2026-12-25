@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { savedGame } from "../../src/lib/active-game/test-helpers";
+import { newHistoryCheckpoint } from "../../src/lib/ai/harness/config";
 import { resolveProductionHarnesses } from "../../src/lib/ai/harness/production";
 import { newMemoryCheckpoint } from "../../src/lib/ai/harness/memory";
 import { createRng } from "../../src/lib/game";
@@ -333,6 +334,7 @@ test("platform learns after close, another Merlin cites the locked strategy and 
     initial.aiMode = "remote";
     initial.locale = "zh";
     initial.schemaVersion = 5;
+    initial.checkpoint.history = newHistoryCheckpoint(harness);
     initial.checkpoint.memory = newMemoryCheckpoint(harness);
     initial.checkpoint.experience = { ref: initial.gameId, configs: harness.map((c) => c.experience!) };
     const created = await api.post("/api/game-sessions", {
@@ -340,6 +342,9 @@ test("platform learns after close, another Merlin cites the locked strategy and 
     });
     expect(created.ok()).toBeTruthy();
     const { snapshot, library, handle } = await created.json();
+    expect(snapshot.checkpoint.history).toEqual(initial.checkpoint.history);
+    expect(snapshot.checkpoint.memory).toEqual(initial.checkpoint.memory);
+    expect(snapshot.checkpoint.experience).toEqual(initial.checkpoint.experience);
     const id = snapshot.gameSessionId;
     const rng = createRng(snapshot.rngState),
       decisions: DecisionRecord[] = [];

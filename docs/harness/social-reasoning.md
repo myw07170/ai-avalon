@@ -4,7 +4,7 @@
 
 ## 启用和对照
 
-网页正式新局仍由 [production.ts](../../src/lib/ai/harness/production.ts) 中的 `experience-v1` 选择 full 和 none。要在测试部署体验复盘，在该文件改用 `...MEMORY_PRESETS.reflective_structured.harness` 并更换测试发布标识，重新构建后开新局。旧局按自己的配置恢复。无界面运行直接传给 `runGame`。
+网页正式新局由 [production.ts](../../src/lib/ai/harness/production.ts) 选用 `reflective-experience-v1`。所有 AI 通过 `reflective_hybrid` 启用 `social_v1`，同时保留近期心证和结构化认知。旧局按自己的配置恢复。独立实验直接传参给 `runGame`。
 
 ```ts
 import { MEMORY_PRESETS } from "@/lib/ai/harness/presets";
@@ -59,7 +59,7 @@ const options = {
 
 ## 存档、复盘与验证
 
-任一座位启用该策略即使用进行中存档 v4，历史配置缺省代表 full。按已提交决策和稀疏增量顺序重建个人进度。待提交返回值仍保留在原批次。回退时一并截断。自动动作、救援、随机兜底和被取消的请求均不更新认知。
+启用反思时，接入账号经验的进行中对局使用 v5，其余使用 v4。两者均保存正式预设的 `hybrid` 历史配置。旧局缺省历史配置代表 `full`。按已提交决策和稀疏增量顺序重建个人进度。待提交返回值仍保留在原批次。回退时一并截断。自动动作、救援、随机兜底和被取消的请求均不更新认知。
 
 [复盘投影](../../src/lib/reflection-review.ts) 只在终局揭晓后生成。按行动索引保存变化的判断、撤回、预测和回应解读。角色真相、发言和表决来自原复盘。投影排除私人策略、问题、角色笔记、调试信息和原始增量。含有效投影的复盘使用 v2，其余继续使用 v1。沿用账号私有 JSON 存储，无需迁移。实时观战和历史列表不提供此投影。
 

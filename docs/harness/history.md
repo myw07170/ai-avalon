@@ -6,10 +6,10 @@
 
 | `context.history.strategy` | 任务、提议及已结算票型 | 最近 N 次提议 | 更早发言 |
 | --- | --- | --- | --- |
-| `full`（正式默认） | 原格式 | 原文 | 原文 |
+| `full`（兼容基线） | 原格式 | 原文 | 原文 |
 | `sliding_window` | 原格式 | 原文 | 省略 |
 | `structured` | 紧凑格式 | 摘录 | 摘录 |
-| `hybrid` | 紧凑格式 | 原文 | 摘录 |
+| `hybrid`（正式默认） | 紧凑格式 | 原文 | 摘录 |
 
 | 整数参数 | 默认 | 可选范围 | 作用 |
 | --- | ---: | ---: | --- |
@@ -56,9 +56,9 @@ await runGame({
 
 也可直接传 `harness: { context: { history: { strategy: "hybrid", windowSize: 2 } } }`。兼容基线、本局、座位按此顺序逐字段覆盖。开局校验并冻结，HTTP 只携带当前座位配置。旧请求省略 history 时固定为 full。两个预设集合都包含完整 harness，组合时分别选取 context 和 memory，避免覆盖另一组参数。
 
-正式新局在 [production.ts](../../src/lib/ai/harness/production.ts) 选择预设。当前 `experience-v1` 使用 full、none 并开启人设与个人视角。若仅切换历史，可把 `...MEMORY_PRESETS.none.harness` 换成 `...HISTORY_PRESETS.hybrid.harness` 并引入该预设，更新发布 ID、发布配置测试，重新构建。若需要私人记忆，按上例显式组合。先部署可读取 v3 的版本，回滚也要保留读档能力。
+正式新局在 [production.ts](../../src/lib/ai/harness/production.ts) 选用 `HISTORY_PRESETS.hybrid.harness.context`。`reflective-experience-v1` 保留最近 2 次提议的原文，较早发言每条最多摘录 40 个码点，摘录区块上限为 3000 个码点。局内记忆使用独立的 `reflective_hybrid` 预设。
 
-[恢复协议](../game-recovery.md)中 v1 为 full 和 none，v2 为 full 加原局 Memory。任一历史参数偏离默认值时，即使只是修改未启用的预算，新局也使用 v3。逐座位完整配置保存在 `checkpoint.history.configs`。继续对局从检查点读取配置，保留原语言，忽略新发布选择。压缩结果、完整 Prompt 和 HistoryTrace 不写入存档。
+[恢复协议](../game-recovery.md)中 v1 为 full 和 none，v2 为 full 加原局 Memory。历史参数偏离兼容基线时，未开启反思和经验的对局使用 v3，开启反思的对局使用 v4，接入账号经验的对局使用 v5。三者都通过 `checkpoint.history.configs` 保存非默认的逐座位历史配置。续局保留原参数与语言。压缩结果、完整 Prompt 和 HistoryTrace 不写入存档。
 
 ## 观测口径
 
@@ -129,7 +129,7 @@ npm.cmd test -- src/lib/ai/harness/history.test.ts --update=none --reporter=verb
 Remove-Item Env:SHOW_HISTORY_EXAMPLE
 ```
 
-启用[社会推理](./social-reasoning.md)的 v4 存档同样支持逐座位历史配置。核对发言反应时，只用保留的原文与摘录对应的序号、玩家和提议来判断目标是否有后续发言，模型依据同一份已渲染的公开历史解读回应。
+启用[社会推理](./social-reasoning.md)的 v4 和 v5 存档同样支持逐座位历史配置。核对发言反应时，只用保留的原文与摘录对应的序号、玩家和提议来判断目标是否有后续发言，模型依据同一份已渲染的公开历史解读回应。
 
 ## 限制与扩展
 

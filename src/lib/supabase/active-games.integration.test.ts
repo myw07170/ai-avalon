@@ -7,6 +7,7 @@ import { runGame, type DecisionRecord } from "../ai/orchestrator";
 import { createMockAiClient } from "../ai/mock";
 import { newHistoryCheckpoint, resolveGameHarnesses } from "../ai/harness/config";
 import { MEMORY_PRESETS } from "../ai/harness/presets";
+import { resolveProductionHarnesses } from "../ai/harness/production";
 import { newMemoryCheckpoint } from "../ai/harness/memory";
 import { isSavedReviewSnapshot } from "../reviews";
 import { createRng, toPlayerView } from "../game";
@@ -660,21 +661,29 @@ describe("active game SQL and authenticated routes", () => {
     const invalid = { ...first.snapshot, schemaVersion: 99 };
     expect((await PUT(request("PUT", { handle: first.handle, snapshot: invalid }))).status).toBe(400);
   });
-  it.each([2, 3, 4] as const)("round trips v%i mixed strategies and pending deltas through JSONB and authenticated takeover", async version => {
+  it.each([2, 3, 4, 5] as const)("round trips v%i strategies and pending deltas through JSONB and authenticated takeover", async version => {
     const snapshot = savedGame();
     const { harness, harnessByPlayer } = MEMORY_PRESETS.mixed;
     snapshot.schemaVersion = version;
-    if (version === 3) snapshot.checkpoint.history = newHistoryCheckpoint(resolveGameHarnesses(5,
-      { context: { history: { strategy: "hybrid" } } }, { 1: { context: { history: { strategy: "full" } } } }));
-    snapshot.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5, harness, version === 4 ?
-      { ...harnessByPlayer, 3: MEMORY_PRESETS.reflective_hybrid.harness } : harnessByPlayer));
+    if (version === 5) {
+      const configs = resolveProductionHarnesses(5);
+      snapshot.aiMode = "remote";
+      snapshot.checkpoint.history = newHistoryCheckpoint(configs);
+      snapshot.checkpoint.memory = newMemoryCheckpoint(configs);
+      snapshot.checkpoint.experience = { ref: snapshot.gameId, configs: configs.map(c => c.experience!) };
+    } else {
+      if (version === 3) snapshot.checkpoint.history = newHistoryCheckpoint(resolveGameHarnesses(5,
+        { context: { history: { strategy: "hybrid" } } }, { 1: { context: { history: { strategy: "full" } } } }));
+      snapshot.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5, harness, version === 4 ?
+        { ...harnessByPlayer, 3: MEMORY_PRESETS.reflective_hybrid.harness } : harnessByPlayer));
+    }
     const first = (await startActiveGame(user, { snapshot, writerId: crypto.randomUUID() }))!;
     const rng = createRng(snapshot.rngState);
     const controller = new AbortController();
     const decisions: DecisionRecord[] = [];
     let saved: ActiveGameSnapshot | undefined;
     await expect(runGame({ state: snapshot.checkpoint.state, checkpoint: snapshot.checkpoint,
-      rng, client: createMockAiClient(rng), signal: controller.signal,
+      rng, client: createMockAiClient(rng), signal: controller.signal, experienceSnapshot: first.library,
       hooks: { onCheckpoint(checkpoint, record) {
         if (record) decisions.push(record);
         if (checkpoint.batch?.base.phase !== "TEAM_VOTE" || checkpoint.batch.cursor !== 1) return;
@@ -690,6 +699,8 @@ describe("active game SQL and authenticated routes", () => {
     const resumed = await resumeRoute(request("POST", { gameId: handle.gameId, writerId: crypto.randomUUID(), takeover: true }));
     expect(resumed.status).toBe(200);
     const restored: ActiveGameEnvelope = await resumed.json();
+    expect(restored.snapshot.schemaVersion).toBe(version);
+    expect(restored.snapshot.checkpoint.experience).toEqual(snapshot.checkpoint.experience);
     expect(restored.snapshot.checkpoint.memory).toEqual(saved!.checkpoint.memory);
     expect(restored.snapshot.checkpoint.history).toEqual(snapshot.checkpoint.history);
     expect(restored.snapshot.checkpoint.batch!.turns.map(t => t?.pendingUpdate))

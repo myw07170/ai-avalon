@@ -100,7 +100,10 @@ Use:
 
 Each release commit selects **one Harness version for all new web games** in
 [production.ts](../src/lib/ai/harness/production.ts). The current selection is
-`experience-v1`. Existing games resume with their saved history and memory settings.
+`reflective-experience-v1`. All AI seats use Persona, Perspective, `hybrid` public
+history and `reflective_hybrid` private memory with `social_v1` reflection.
+Authenticated remote games also use and learn from account experience.
+Existing games resume with their saved history, memory and experience settings.
 The selection applies at game creation. The AI endpoint continues to validate
 requests against its schema without enforcing a release ID.
 
@@ -115,8 +118,10 @@ Manual deployments are still possible, so use the release branch for production 
 1. Update `PRODUCTION_HARNESS`, its ID and the [expected configuration for every seat](../src/lib/ai/harness/production.test.ts)
    in the same release commit. Keep Persona and Perspective at the settings supported by saved games.
 2. Check save compatibility before enabling the design. The current release writes
-   v5 for authenticated remote games using Experience and v2 for default local games. Without Experience, non-default history requires v3 unless a seat uses `social_v1`, which requires
-   v4 and can also store history. See the [recovery protocol](./game-recovery.md).
+   v5 for authenticated remote games and v4 for local or Mock games. Both store
+   per-seat history and memory. The preset change adds no migration. Verify the
+   existing [Experience migration and scheduler](#experience) before release.
+   See the [recovery protocol](./game-recovery.md).
 3. Run `npm test -- src/lib/ai/harness/production.test.ts src/store/recovery.test.ts`.
    In a preview with separate test credentials, start a new game and resume a game
    saved before the change. Verify that only the new game picks up the new settings.
@@ -125,7 +130,7 @@ Manual deployments are still possible, so use the release branch for production 
 
 **Rollback.** Restore the previous selection and its test on a build that can
 read all save versions already issued. Repeat the new-game and recovery checks
-before deploying. Reverting to a build that only reads v1 would strand v2 saves.
+before deploying. Keep v4 and v5 readers even when rolling back to `experience-v1`.
 
 Production environment variables:
 

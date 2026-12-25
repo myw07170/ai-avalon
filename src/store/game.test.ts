@@ -545,8 +545,10 @@ describe("跑完整一局", () => {
       expect.objectContaining({ method: "POST" }),
     );
     const [, init] = fetchMock.mock.calls[0]!;
-    const parsed = JSON.parse(String(init.body)) as { review: { schemaVersion: number } };
-    expect(parsed.review.schemaVersion).toBe(1);
+    const { review } = JSON.parse(String(init.body));
+    expect(review.schemaVersion).toBe(2);
+    expect(review.reflection.length).toBeGreaterThan(0);
+    expect(JSON.stringify(review)).not.toMatch(/memoryUpdate|roleNotes|memoryTrace|currentStrategy/);
   });
 
   it("没有远程对局 session 时，mock 局终局不保存复盘", async () => {

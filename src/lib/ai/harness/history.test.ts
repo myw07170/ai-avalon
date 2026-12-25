@@ -11,6 +11,7 @@ import { buildHistoryContext, historyTrace } from "./history";
 import { excerpt, fitExcerpts, mentionedSeats, selectSpeeches } from "./history-selection";
 import { buildMemoryContext } from "./memory-context";
 import { HISTORY_PRESETS } from "./presets";
+import { PRODUCTION_HARNESS } from "./production";
 
 const strategies = Object.keys(HISTORY_PRESETS) as HistoryConfig["strategy"][];
 const config = (strategy: HistoryConfig["strategy"], overrides: Partial<HistoryConfig> = {}) =>
@@ -128,6 +129,17 @@ describe("提议与摘录", () => {
       const clipped = buildPrompt({ ...req, harness: { context: { history: { ...history, maxCompressedChars: 1 } }, memory } });
       expect(clipped.includes("点了你的名")).toBe(strategy === "full");
     }
+    const releasePrompt = buildPrompt({
+      ...req, harness: PRODUCTION_HARNESS.harness,
+      experience: [{ id: crypto.randomUUID(), category: "GENERAL", title: "CHECK_VOTES", content: "核对票型", situation: "" }],
+    });
+    expect(releasePrompt).not.toContain("OLD_LEADER");
+    expect(releasePrompt).toContain('"team":[1,2],"statement":""');
+    expect(releasePrompt).toContain("OLD_SPEECH");
+    expect(releasePrompt).toContain("MY_REASON");
+    expect(releasePrompt).toContain("MY_BELIEF");
+    expect(releasePrompt).toContain(zh.header(zh.reflection.title));
+    expect(releasePrompt).toContain("CHECK_VOTES");
     const masked = buildMemoryContext(0, memory, zh, recent, { playerBeliefs: [] }, view.speeches.slice(-1));
     expect(masked.memory!.recent!.at(-1)).toContain("NEW");
     expect(masked.metrics.memoryContextChars).toBe(chars([zh.header(zh.memory.recent), ...masked.memory!.recent!].join("\n")));

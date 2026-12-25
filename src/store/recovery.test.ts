@@ -34,21 +34,23 @@ async function start(humanSeat: number | null = 0) {
 }
 
 describe("store recovery lifecycle", () => {
-  it("pins the release memory for each seat at creation", async () => {
+  it("pins the release history and reflective memory in local v4 games without account experience", async () => {
     await start();
     const snapshot = parseActiveGameSnapshot(JSON.parse(storage.getItem(key)!).snapshot);
-    expect(snapshot.schemaVersion).toBe(2);
-    expect(snapshot.checkpoint.history).toBeUndefined();
-    expect(snapshot.checkpoint.memory?.configs).toEqual(
-      production.resolveProductionHarnesses(5).map(config => config.memory),
-    );
+    const configs = production.resolveProductionHarnesses(5);
+    expect(snapshot.schemaVersion).toBe(4);
+    expect(snapshot.checkpoint.experience).toBeUndefined();
+    expect(snapshot.checkpoint.history?.configs).toEqual(configs.map(config => config.context.history));
+    expect(snapshot.checkpoint.memory?.configs).toEqual(configs.map(config => config.memory));
   });
 
-  it("restores personal deltas independently of new defaults and spectator reveals", async () => {
-    const release = vi.spyOn(production, "resolveProductionHarnesses")
-      .mockImplementationOnce(count => resolveGameHarnesses(count, {
+  it.each([3, 4])("restores v%i personal deltas independently of new defaults and spectator reveals", async version => {
+    const release = vi.spyOn(production, "resolveProductionHarnesses");
+    if (version === 3) {
+      release.mockImplementationOnce(count => resolveGameHarnesses(count, {
         memory: MEMORY_PRESETS.hybrid.harness.memory, context: { history: { strategy: "hybrid", windowSize: 3 } },
       }, { 1: { context: { history: { strategy: "structured" } } } }));
+    }
     try {
       await start(null);
     } finally {
@@ -59,8 +61,13 @@ describe("store recovery lifecycle", () => {
     await vi.waitFor(() => expect(store.get(nextSpeechAtom)?.enabled).toBe(true));
     store.set(togglePauseAtom);
     const before = read();
-    expect(before.schemaVersion).toBe(3);
-    expect(before.checkpoint.history?.configs[1]).toMatchObject({ strategy: "structured", windowSize: 3 });
+    expect(before.schemaVersion).toBe(version);
+    if (version === 3) {
+      expect(before.checkpoint.history?.configs[1]).toMatchObject({ strategy: "structured", windowSize: 3 });
+    } else {
+      expect(before.checkpoint.history?.configs[1]).toMatchObject({ strategy: "hybrid", windowSize: 2 });
+      expect(before.checkpoint.memory?.configs.every(config => config.reflection === "social_v1")).toBe(true);
+    }
     expect(before.checkpoint.memory?.configs.every(config => config.strategy === "hybrid")).toBe(true);
     expect(before.checkpoint.memory!.deltas.length).toBeGreaterThan(0);
     store.set(revealAllSeatsAtom);

@@ -6,7 +6,7 @@
 
 | 入口 | 在哪里选择 Harness | 选择何时生效 |
 | --- | --- | --- |
-| 正式网页 | [production.ts](../../src/lib/ai/harness/production.ts) 随发布提交固定一个版本，当前为 `experience-v1` | 所有新局使用该版本。恢复旧局时读取存档中的历史和记忆配置 |
+| 正式网页 | [production.ts](../../src/lib/ai/harness/production.ts) 随发布提交固定一个版本，当前为 `reflective-experience-v1` | 所有新局使用该版本。恢复旧局时读取存档中的历史、记忆和经验配置 |
 | 独立调用 | 本地调用方将配置和客户端直接传给 `runGame` | 只作用于本次调用。可以同桌使用不同配置，无需改动正式入口 |
 
 两条路径共用引擎、视图投影、决策编排和合法性校验。实验可以引用产品能力，产品构建和运行不依赖实验脚本、凭据或结果。网页没有 Harness 切换选项。正式选择约束网页建局，`/api/ai` 仍按请求协议校验，未强制所有请求匹配发布版本。发布与回滚见[部署说明](../deploy-vercel-supabase.md#harness-releases)。
@@ -21,7 +21,7 @@
 
 ## 一次决策怎样完成
 
-1. [产品驱动](../../src/store/game.ts) 持有对局、随机流、暂停和存档状态，选择 Mock 或 Remote 客户端。新局按 `PRODUCTION_HARNESS` 固定各座位[公开历史](./history.md)和记忆配置，默认为 full 和 none。
+1. [产品驱动](../../src/store/game.ts) 持有对局、随机流、暂停和存档状态，选择 Mock 或 Remote 客户端。新局按 `PRODUCTION_HARNESS` 固定各座位[公开历史](./history.md)和记忆配置，分别使用 `hybrid` 和 `reflective_hybrid`。登录账号的 Remote 局还会冻结本局的经验库。
 2. [Orchestrator](../../src/lib/ai/orchestrator.ts) 在 `runGame` 开始时固定显式配置。引擎提供待行动座位、合法动作和各自的 `PlayerView`。并发玩家基于同一批次的初始状态做决定，看不到未结算票型。只有一个可枚举合法动作时仍自动提交。
 3. `takeTurn` 为 AI 构造请求，附上本人视图、本人静态人设、合法动作、决策类型、重试上限、语言和可选的本座位配置。[AI 请求类型](../../src/lib/ai/decision.ts) 扩展引擎已有的基础请求。引擎无需导入 Harness，客户端也拿不到整桌配置表。
 4. Mock 从合法候选和本人视图生成动作，按需模拟增量。Remote 将请求序列化到 `POST /api/ai`。[请求 Schema](../../src/lib/ai/schema.ts) 显式接收可选的 `harness` 和本人 `memory`，校验策略、预算及座位归属。服务端继续执行鉴权、会话校验、额度与超时限制，单独处理 BYOK。
@@ -32,7 +32,7 @@
 
 - [config.ts](../../src/lib/ai/harness/config.ts) 定义只读的 `HarnessConfig`、局部覆盖 `HarnessOverrides` 和兼容基线 `DEFAULT_HARNESS_CONFIG`。旧协议和省略字段的独立调用依赖这份基线。
 - [presets.ts](../../src/lib/ai/harness/presets.ts) 定义可复用的 `HISTORY_PRESETS` 和 `MEMORY_PRESETS`。每种预设显式固定上下文开关、策略、窗口和预算。混合记忆预设额外指定座位差异。
-- `PRODUCTION_HARNESS` 选定网页新局配置。当前开启人设和个人视角，历史为 `full`，记忆为 `none`。发布选择与兼容基线分别维护。
+- `PRODUCTION_HARNESS` 从 `HISTORY_PRESETS.hybrid` 取 `context`，从 `MEMORY_PRESETS.reflective_hybrid` 取 `memory`，并使用 `experience: enabled`。5–9 人桌所有 AI 都开启人设、个人视角和 `social_v1`。未登录或 Mock 局使用同样的历史与记忆配置，跳过账号经验。
 
 `resolveGameHarnesses` 检查座位编号并逐座位解析。字段按兼容基线、本局 `harness`、座位 `harnessByPlayer` 的顺序覆盖。解析只需座位数量和编号，每个结果独立冻结。复现正式新局时应明确传入同一提交的 `PRODUCTION_HARNESS.harness` 和 `PRODUCTION_HARNESS.harnessByPlayer`。
 
@@ -93,7 +93,7 @@ Persona 开关作用于模型上下文与模板发言。浏览器到本应用 AP
 
 ## 公开历史进入 Prompt 的路径
 
-[历史模块](../../src/lib/ai/harness/history.ts) 从本座位 PlayerView 中读取已结算的任务、提议和公开发言。选择模块按提议划分新旧发言，提取原文片段，渲染模块通过双语语料把事实和玩家陈述分开。预算作用于已转义的摘录行。默认 full 保留原文及原有点名规则。
+[历史模块](../../src/lib/ai/harness/history.ts) 从本座位 PlayerView 中读取已结算的任务、提议和公开发言。选择模块按提议划分新旧发言，提取原文片段，渲染模块通过双语语料把事实和玩家陈述分开。预算作用于已转义的摘录行。兼容基线 `full` 保留原文及原有点名规则。
 
 压缩策略将最终可见的点名者交给 Perspective。Memory 独立选好本人的近期记录，再隐藏未保留原文的公开动作文本。驱动和 Prompt 入口复用同一检查，直接调用和远端请求均受保护。仅注册 `onHistoryTrace` 时驱动才额外计算对照指标。详见[历史管理与对照数据](./history.md)。
 

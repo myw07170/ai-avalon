@@ -5,7 +5,12 @@ import { savedGame } from "../active-game/test-helpers";
 import type { ActiveGameEnvelope, ActiveGameSnapshot } from "../active-game/snapshot";
 import { runGame, type DecisionRecord } from "../ai/orchestrator";
 import { createMockAiClient } from "../ai/mock";
-import { createRng } from "../game";
+import { newHistoryCheckpoint, resolveGameHarnesses } from "../ai/harness/config";
+import { MEMORY_PRESETS } from "../ai/harness/presets";
+import { resolveProductionHarnesses } from "../ai/harness/production";
+import { newMemoryCheckpoint } from "../ai/harness/memory";
+import { isSavedReviewSnapshot } from "../reviews";
+import { createRng, toPlayerView } from "../game";
 
 const mocked = vi.hoisted(() => ({ user: "", rpc: vi.fn(), synthesize: vi.fn() }));
 vi.mock("./route", () => ({ createSupabaseAdminClient: () => ({ rpc: mocked.rpc }) }));
@@ -26,7 +31,13 @@ import { PUT as heartbeatRoute } from "@/app/api/active-game/lease/route";
 import { POST as finishRoute } from "@/app/api/active-game/finish/route";
 import { POST as voiceRoute } from "@/app/api/tts/route";
 import { POST as startRoute } from "@/app/api/game-sessions/route";
-import { startActiveGame, verifyActiveGameRequest, authorizeActiveGameAiCall, finishActiveGameFromReviewRequest } from "./active-games";
+import { enabled, type Entry, type Strategy } from "../ai/harness/experience/model";
+import { command as exp, libraryRepository, manage } from "./experience";
+import { runBatch } from "./learning";
+import {
+  startActiveGame, verifyActiveGameRequest, authorizeActiveGameAiCall,
+  finishActiveGameFromReviewRequest, finishActiveGame, saveActiveGame,
+} from "./active-games";
 
 let db: PGlite;
 let user: string;
@@ -71,6 +82,13 @@ beforeAll(async () => {
   }
   mocked.rpc.mockImplementation(async (_name, args) => {
     try {
+      if(_name==="experience_command"){
+        const {rows}=await db.transaction(async tx=>{
+          await tx.exec("set local role service_role");
+          return tx.query<{result:unknown}>("select public.experience_command($1,$2,$3) as result",[args.p_user_id,args.p_operation,JSON.stringify(args.p_payload)]);
+        });
+        return {data:rows[0]!.result,error:null};
+      }
       const data = _name === "reserve_tts_quota"
         ? await reserveVoice(args.p_user_id, args.p_characters)
         : await command(args.p_operation, args.p_payload, args.p_user_id);
@@ -85,11 +103,208 @@ beforeEach(async () => {
   await db.query("insert into auth.users(id) values ($1)", [user]);
 });
 
+const tactic: Strategy = {
+  category: "MERLIN",
+  title: "Explain a veto",
+  content: "Use public voting patterns to explain a veto.",
+  situation: "",
+  actions: ["SPEECH"],
+  tags: [],
+};
+async function play(seed: number, onEntry?: (e: Entry | undefined, role: string) => void) {
+  const initial = savedGame(seed);
+  for (const p of initial.checkpoint.state.players)
+    if (p.persona) p.persona.name = "persona-" + seed + "-" + p.id;
+  initial.aiMode = "remote";
+  initial.schemaVersion = 5;
+  initial.model = { model: "offline", provider: "custom", baseUrl: "https://offline.invalid" };
+  initial.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5));
+  initial.checkpoint.experience = { ref: initial.gameId, configs: Array(5).fill(enabled) };
+  const game = (await startActiveGame(user, { snapshot: initial, writerId: crypto.randomUUID() }))!;
+  const { snapshot, library } = game;
+  expect(library).toBeDefined();
+  const rng = createRng(snapshot.rngState);
+  const mock = createMockAiClient(rng);
+  const decisions: DecisionRecord[] = [];
+  let tested = false;
+  await runGame({
+    state: snapshot.checkpoint.state,
+    checkpoint: snapshot.checkpoint,
+    experienceSnapshot: library,
+    rng,
+    locale: "en",
+    client: {
+      async decide(req) {
+        if (!tested) {
+          tested = true;
+          await authorizeActiveGameAiCall(
+            user,
+            snapshot.gameSessionId!,
+            JSON.stringify(game.handle),
+            "user",
+            { ...req, userLlmConfig: { ...initial.model!, apiKey: "offline-only" } },
+          );
+          await expect(
+            authorizeActiveGameAiCall(user, snapshot.gameSessionId!, JSON.stringify(game.handle), "user", {
+              ...req,
+              experience: [{ ...tactic, id: crypto.randomUUID() }],
+            }),
+          ).rejects.toThrow("GAME_CONFLICT");
+          await expect(
+            authorizeActiveGameAiCall(user, snapshot.gameSessionId!, JSON.stringify(game.handle), "user", {
+              ...req,
+              view: { ...req.view, selfId: 100 },
+            }),
+          ).rejects.toThrow("GAME_CONFLICT");
+        }
+        if (req.kind === "SPEECH")
+          onEntry?.(
+            library!.entries.find((e) => e.id === req.experience?.[0]?.id),
+            req.view.selfRole,
+          );
+        return mock.decide(req);
+      },
+    },
+    hooks: {
+      async onCheckpoint(checkpoint, record) {
+        if (record) decisions.push(record);
+        if ((!tested && checkpoint.batch) || checkpoint.state.phase === "GAME_OVER") {
+          snapshot.checkpoint = checkpoint;
+          snapshot.decisions = decisions;
+          game.handle.revision++;
+          await saveActiveGame(user, { handle: game.handle, snapshot });
+        }
+      },
+    },
+  });
+  expect(toPlayerView(snapshot.checkpoint.state, 0).reveal).toBeTruthy();
+  await finishActiveGame(user, game.handle);
+  await finishActiveGame(user, game.handle);
+  return snapshot.gameSessionId!;
+}
+it("learns once, locks, transfers Merlin strategy and disables across three v5 games", async () => {
+  const key = "temporary-key-only";
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const { messages } = JSON.parse(String(init.body));
+    const data = JSON.parse(messages[1].content);
+    expect(messages[1].content).not.toContain(key);
+    const result = data.findings
+      ? { operations: [{ op: "ADD", value: tactic, reason: "Conceal knowledge" }] }
+      : { analysis: "personal evaluation", feedback: [], proposals: data.role === "MERLIN" ? [tactic] : [] };
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(result) } }],
+      usage: { prompt_tokens: 85, completion_tokens: 30 },
+    });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const id = await play(42);
+    await Promise.all([runBatch(user, id, key), runBatch(user, id, key)]);
+    for (let n = 0; n < 6; n++) await runBatch(user, id, key);
+    const status = await exp<{ stage: string; summary: unknown }>(user, "status", { id });
+    expect(status.stage).toBe("complete");
+    expect(fetcher).toHaveBeenCalledTimes(6);
+    expect(JSON.stringify(status)).not.toContain(key);
+    expect(await exp(crypto.randomUUID(), "status", { id })).toBeNull();
+    const repo = libraryRepository(user);
+    const first = await repo.read();
+    expect(first.entries).toHaveLength(1);
+    const entry = first.entries[0]!;
+    manage(first, "edit", { revision: first.revision, locked: true }, entry.id);
+    expect(await repo.write(first)).toBe(true);
+    expect(await repo.write(first)).toBe(false);
+    let found = false;
+    await play(31, (e, role) => {
+      if (role === "MERLIN") {
+        found = true;
+        expect(e?.id).toBe(entry.id);
+      } else expect(e).toBeUndefined();
+    });
+    expect(found).toBe(true);
+    const second = await repo.read();
+    manage(second, "edit", { revision: second.revision, mode: "DISABLED" }, entry.id);
+    await repo.write(second);
+    await play(44, (e) => expect(e).toBeUndefined());
+    expect(await exp(user, "status", { id })).toMatchObject({ stage: "complete", summary: status.summary });
+    await db.query("update public.game_sessions set review_snapshot=null where id=$1", [id]);
+    expect(await exp(user, "status", { id })).toBeNull();
+    expect((await repo.read()).entries[0]?.mode).toBe("DISABLED");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 30000);
+it("does not automatically resend unknown charges and grants one supplemental pass", async () => {
+  const id = await play(33);
+  const payload = { id, source: "user" };
+  const batch = await exp<{ steps: { claim: string; seat: number }[] }>(user, "claim", payload);
+  const one = batch.steps.find((s) => s.seat === 0)!;
+  const step = { id, seat: 0, claim: one.claim };
+  expect(await exp(user, "sent", step)).toBe(true);
+  expect(await exp(user, "sent", step)).toBe(false);
+  await db.query(
+    "update public.experience_learning_steps set until_at=now()-interval '1 minute' where session_id=$1",
+    [id],
+  );
+  const resumed = await exp<{ steps: { state: string; seat: number }[] }>(user, "claim", payload);
+  expect(resumed.steps.find((s) => s.seat === 0)?.state).toBe("unknown");
+  await db.query(
+    "update public.experience_learning_steps set state='failed' where session_id=$1 and seat>=0",
+    [id],
+  );
+  await exp(user, "claim", payload);
+  expect(await exp(user, "retry", { id })).toBe(true);
+  expect(await exp(user, "retry", { id })).toBeNull();
+  await db.query("update public.game_sessions set review_snapshot=null where id=$1", [id]);
+  expect(await exp(user, "claim", payload)).toBeNull();
+}, 20000);
+
+it("settles partial learning, retries only the failed reviewer and curator, and expires secrets", async () => {
+  const id = await play(54);
+  let bad = true;
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const data = JSON.parse(JSON.parse(String(init.body)).messages[1].content);
+    const result = data.findings
+      ? { operations: [] }
+      : bad && data.seat === 2
+        ? { invalid: true }
+        : { analysis: "analysis", feedback: [], proposals: [] };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    expect(await exp(null, "due")).toEqual([]);
+    expect(await runBatch(user, id)).toBe(false);
+    for (let n = 0; n < 5; n++) await runBatch(user, id, "offline-only");
+    expect(fetcher).toHaveBeenCalledTimes(6);
+    expect(await exp(user, "status", { id })).toMatchObject({ stage: "partial", retryable: true });
+    expect(await exp(user, "retry", { id })).toBe(true);
+    bad = false;
+    for (let n = 0; n < 5; n++) await runBatch(user, id, "offline-only");
+    expect(fetcher).toHaveBeenCalledTimes(8);
+    expect(await exp(user, "status", { id })).toMatchObject({
+      stage: "complete",
+      retryable: false,
+      attempt: 1,
+    });
+    const another = await play(52);
+    await db.query(
+      "update public.experience_learning_jobs set expires_at=now()-interval '1 second' where session_id=$1",
+      [another],
+    );
+    await exp(null, "due");
+    expect(await exp(user, "status", { id: another })).toMatchObject({ stage: "expired", retryable: false });
+    expect(await exp(user, "claim", { id: another, source: "user" })).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 20000);
+
 function reserveVoice(owner: string, characters: number) {
   return db.transaction(async (tx) => {
     await tx.exec("set local role service_role");
     const response = await tx.query<{ allowed: boolean }>(
-      "select public.reserve_tts_quota($1, $2) as allowed", [owner, characters],
+      "select public.reserve_tts_quota($1, $2) as allowed",
+      [owner, characters],
     );
     return response.rows[0]!.allowed;
   });
@@ -446,6 +661,51 @@ describe("active game SQL and authenticated routes", () => {
     const invalid = { ...first.snapshot, schemaVersion: 99 };
     expect((await PUT(request("PUT", { handle: first.handle, snapshot: invalid }))).status).toBe(400);
   });
+  it.each([2, 3, 4, 5] as const)("round trips v%i strategies and pending deltas through JSONB and authenticated takeover", async version => {
+    const snapshot = savedGame();
+    const { harness, harnessByPlayer } = MEMORY_PRESETS.mixed;
+    snapshot.schemaVersion = version;
+    if (version === 5) {
+      const configs = resolveProductionHarnesses(5);
+      snapshot.aiMode = "remote";
+      snapshot.checkpoint.history = newHistoryCheckpoint(configs);
+      snapshot.checkpoint.memory = newMemoryCheckpoint(configs);
+      snapshot.checkpoint.experience = { ref: snapshot.gameId, configs: configs.map(c => c.experience!) };
+    } else {
+      if (version === 3) snapshot.checkpoint.history = newHistoryCheckpoint(resolveGameHarnesses(5,
+        { context: { history: { strategy: "hybrid" } } }, { 1: { context: { history: { strategy: "full" } } } }));
+      snapshot.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5, harness, version === 4 ?
+        { ...harnessByPlayer, 3: MEMORY_PRESETS.reflective_hybrid.harness } : harnessByPlayer));
+    }
+    const first = (await startActiveGame(user, { snapshot, writerId: crypto.randomUUID() }))!;
+    const rng = createRng(snapshot.rngState);
+    const controller = new AbortController();
+    const decisions: DecisionRecord[] = [];
+    let saved: ActiveGameSnapshot | undefined;
+    await expect(runGame({ state: snapshot.checkpoint.state, checkpoint: snapshot.checkpoint,
+      rng, client: createMockAiClient(rng), signal: controller.signal, experienceSnapshot: first.library,
+      hooks: { onCheckpoint(checkpoint, record) {
+        if (record) decisions.push(record);
+        if (checkpoint.batch?.base.phase !== "TEAM_VOTE" || checkpoint.batch.cursor !== 1) return;
+        saved = { ...first.snapshot, checkpoint, decisions, rngState: rng.getState() };
+        controller.abort();
+      } },
+    })).rejects.toThrow();
+    expect(saved!.checkpoint.memory!.deltas.length).toBeGreaterThan(0);
+    expect(saved!.checkpoint.batch!.turns.some(t => t?.pendingUpdate)).toBe(true);
+    const handle = { ...first.handle, revision: 1 };
+    expect((await PUT(request("PUT", { handle, snapshot: saved }))).status).toBe(200);
+    expect(await (await GET(request("GET"))).text()).not.toMatch(/roleNotes|memoryTrace|deltas|pendingUpdate/);
+    const resumed = await resumeRoute(request("POST", { gameId: handle.gameId, writerId: crypto.randomUUID(), takeover: true }));
+    expect(resumed.status).toBe(200);
+    const restored: ActiveGameEnvelope = await resumed.json();
+    expect(restored.snapshot.schemaVersion).toBe(version);
+    expect(restored.snapshot.checkpoint.experience).toEqual(snapshot.checkpoint.experience);
+    expect(restored.snapshot.checkpoint.memory).toEqual(saved!.checkpoint.memory);
+    expect(restored.snapshot.checkpoint.history).toEqual(snapshot.checkpoint.history);
+    expect(restored.snapshot.checkpoint.batch!.turns.map(t => t?.pendingUpdate))
+      .toEqual(saved!.checkpoint.batch!.turns.map(t => t?.pendingUpdate));
+  });
   it("lease expiry allows recovery and abandon permanently invalidates old writes", async () => {
     const first = (await startActiveGame(user, { snapshot: savedGame(), writerId: crypto.randomUUID() }))!;
     await db.query("update public.active_games set lease_expires_at=now()-interval '1 second' where user_id=$1", [user]);
@@ -454,6 +714,31 @@ describe("active game SQL and authenticated routes", () => {
     await expect(command("save", { ...first.handle, revision: 1, snapshot: first.snapshot })).rejects.toThrow("GAME_GONE");
     await expect(startActiveGame(user, { snapshot: first.snapshot, writerId: first.handle.writerId })).rejects.toMatchObject({ code: "GAME_GONE" });
   });
+  it("projects a v4 checkpoint to a private v2 review during cloud completion", async () => {
+    const snapshot = savedGame(42);
+    snapshot.schemaVersion = 4;
+    snapshot.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5, MEMORY_PRESETS.reflective_structured.harness));
+    const first = (await startActiveGame(user, { snapshot: { ...snapshot, aiMode: "remote" }, writerId: crypto.randomUUID() }))!;
+    const rng = createRng(snapshot.rngState);
+    const decisions: DecisionRecord[] = [];
+    let final: ActiveGameSnapshot | undefined;
+    await runGame({ state: snapshot.checkpoint.state, checkpoint: snapshot.checkpoint, rng, client: createMockAiClient(rng),
+      hooks: { onCheckpoint(checkpoint, record) {
+        if (record) decisions.push(record);
+        if (checkpoint.state.phase === "GAME_OVER") final = { ...first.snapshot, checkpoint, decisions, rngState: rng.getState() };
+      } },
+    });
+    const handle = { ...first.handle, revision: 1 };
+    expect((await PUT(request("PUT", { handle, snapshot: final }))).status).toBe(200);
+    expect((await finishRoute(request("POST", handle))).status).toBe(200);
+    const row = await db.query<{ review_snapshot: unknown }>("select review_snapshot from public.game_sessions where id=$1",
+      [first.snapshot.gameSessionId]);
+    const review = row.rows[0]!.review_snapshot;
+    expect(isSavedReviewSnapshot(review)).toBe(true);
+    expect(review).toMatchObject({ schemaVersion: 2, reflection: expect.any(Array) });
+    expect(JSON.stringify(review)).not.toMatch(/memoryUpdate|roleNotes|memoryTrace|currentStrategy/);
+  });
+
   it("finishes and removes the slot atomically; lost completion responses can be retried", async () => {
     const snapshot: ActiveGameSnapshot = { ...savedGame(), aiMode: "remote" };
     const first = (await startActiveGame(user, { snapshot, writerId: crypto.randomUUID() }))!;

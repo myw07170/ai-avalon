@@ -1,4 +1,5 @@
 import {
+  safeModelSettings,
   userLlmConfigSchema,
   type UserLlmConfig,
   type UserLlmProvider,
@@ -23,6 +24,7 @@ export type UserLlmConfigDraftError =
   | "MAX_TOKENS_INVALID"
   | "EXTRA_BODY_INVALID"
   | "EXTRA_BODY_OBJECT"
+  | "UNSAFE_SETTINGS"
   | "EXTRA_BODY_RESERVED";
 
 export function draftFromUserLlmConfig(config: UserLlmConfig | null): UserLlmConfigDraft {
@@ -121,5 +123,6 @@ export function parseUserLlmConfigDraft(
   });
 
   if (!parsed.success) return { success: false, error: "EXTRA_BODY_RESERVED" };
+  if (!safeModelSettings(parsed.data, apiKey)) return { success: false, error: "UNSAFE_SETTINGS" };
   return { success: true, data: parsed.data };
 }

@@ -1,10 +1,15 @@
 /** 校验模型输出形状并忽略额外字段。动作的游戏合法性由引擎校验。 */
+import type { AiDecisionRequest } from "./decision";
+import { contextSchema, validContext } from "./harness/experience/selection";
 import { z } from "zod";
+import { harnessOverridesSchema, resolveHarnessConfig, usesBeliefs } from "./harness/config";
+import { memoryContextSchema, renderMemory, validBeliefLine } from "./harness/memory-context";
+import { PROMPT_COPY } from "./prompt-copy";
+import { validPrior } from "./harness/reflection";
 import type {
   AiAssassination,
   AiDecisionKind,
   AiDecisionPayload,
-  AiDecisionRequest,
   AiMissionCard,
   AiSpeech,
   AiTeamProposal,
@@ -132,5 +137,18 @@ export const aiDecisionRequestSchema = z.object({
    * 缺了是编译错误——两件事不矛盾：默认值只在**不可信输入**这一侧存在。
    */
   locale: localeSchema.default("zh"),
+  harness: harnessOverridesSchema.optional(),
+  experience: contextSchema.optional(),
+  memory: memoryContextSchema.optional(),
   userLlmConfig: userLlmConfigSchema.optional(),
-}) satisfies z.ZodType<AiDecisionHttpRequest>;
+}).refine(req => {
+  if (req.harness?.memory?.reflection === "social_v1" && !usesBeliefs(req.harness.memory.strategy ?? "none")) return false;
+  if (req.experience && !validContext(req.experience,req.view,resolveHarnessConfig(req.harness).experience,req.locale)) return false;
+  if (!req.memory) return true;
+  if (!Array.isArray(req.view.players) || !req.view.roleComposition) return false;
+  const config = resolveHarnessConfig(req.harness).memory;
+  const prior = req.memory.reflection?.prior;
+  return (!prior || validPrior(prior, req.view)) &&
+    (!req.memory.belief || validBeliefLine(req.memory.belief, req.view, config.reflection === "social_v1")) &&
+    !!renderMemory(req.memory, config, req.view.selfId, PROMPT_COPY[req.locale]);
+}, "Invalid private memory context") satisfies z.ZodType<AiDecisionHttpRequest>;

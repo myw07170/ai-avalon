@@ -9,7 +9,7 @@ import {
   saveGameReview,
 } from "@/lib/supabase/reviews";
 
-export const maxDuration = 10;
+export const maxDuration = 300;
 
 const fail = (status: number, code: AiErrorCode, error: string, headers?: Headers): Response =>
   Response.json({ code, error }, { status, headers });

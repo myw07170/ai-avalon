@@ -195,6 +195,8 @@ tone → 配色的映射集中在 `SeatRing` 导出的 `SEAT_TONE_CLASS`，加�
 
 ## 终局复盘
 
+`reviewReflectionAtom` 在终局揭晓前返回 undefined。开启社会推理时，终局总览和历史详情共用 `ReflectionPanel`，按选定 AI 的行动顺序还原当时判断、发言预测及后来反馈。组件只读取复盘投影与公开终局视图。
+
 `GameOverPanel` 是 `runStatus === "finished"` 那一支的全部内容，推导在 `game-over-model.ts`。
 
 **刺杀那一块是它存在的第一理由。** 在它做出来之前，刺客点完那一刀直接进占位屏，

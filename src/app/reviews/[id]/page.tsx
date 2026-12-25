@@ -77,9 +77,11 @@ function SavedReview({ id }: { id: string }) {
         </main>
       ) : (
         <GameOverReview
+          learningId={id}
           key={id}
           view={review.view}
           decisions={review.decisions}
+          reflection={review.reflection}
           avatarSeed={review.avatarSeed}
           footer={<ReviewNavigation />}
         />

@@ -1,4 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
+import { savedGame } from "../../src/lib/active-game/test-helpers";
+import { newHistoryCheckpoint } from "../../src/lib/ai/harness/config";
+import { resolveProductionHarnesses } from "../../src/lib/ai/harness/production";
+import { newMemoryCheckpoint } from "../../src/lib/ai/harness/memory";
+import { createRng } from "../../src/lib/game";
+import { runGame, type DecisionRecord } from "../../src/lib/ai/orchestrator";
+import { createMockAiClient } from "../../src/lib/ai/mock";
 import { reviewFixture } from "./review-fixture";
 import { PGlite } from "@electric-sql/pglite";
 import { createServer, type Server } from "node:http";
@@ -38,9 +45,23 @@ test.beforeAll(async () => {
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const body = raw ? JSON.parse(raw) : {};
+      if(url.pathname==="/fake-provider/chat/completions"){
+        const prompt = body.messages.at(-1).content;
+        const data = prompt.startsWith("{") ? JSON.parse(prompt) : null;
+        const reference = prompt.match(/\["([0-9a-f-]{36})","识别换队理由"/)?.[1];
+        const value={category:"MERLIN",title:"识别换队理由",content:"换队前先核对发言和票型，再用公开理由表达质疑。",actions:["VOTE"],tags:[],situation:""};
+        const output=!data?{reasoning:"ok",approve:true,usedExperienceIds:reference ? [reference] : [],content:"ok",team:[1,2],statement:"ok",success:true,targetId:1}:
+          data.findings?{operations:[{op:"ADD",value,reason:"减小暴露风险"}]}:
+          {analysis:"仅供本人复盘",feedback:[],proposals:data.role==="MERLIN"?[value]:[]};
+        reply({choices:[{message:{content:JSON.stringify(output)}}],usage:{prompt_tokens:80,completion_tokens:20}});return;
+      }
       if (url.pathname === "/auth/v1/token") { reply({ access_token: token(), refresh_token: "test-refresh-token", token_type: "bearer", expires_in: 3600, user: testUser }); return; }
       if (url.pathname === "/auth/v1/user") { reply(testUser); return; }
       if (url.pathname === "/auth/v1/logout") { reply({}); return; }
+      if (url.pathname === "/rest/v1/rpc/experience_command") {
+        const result=await db.query<{result:unknown}>("select public.experience_command($1,$2,$3) as result",[body.p_user_id,body.p_operation,JSON.stringify(body.p_payload)]);
+        reply(result.rows[0]!.result);return;
+      }
       if (url.pathname === "/rest/v1/rpc/active_game_command") {
         const value = await db.transaction(async tx => {
           await tx.exec("set local role service_role");
@@ -54,7 +75,14 @@ test.beforeAll(async () => {
         const result = await db.query("select games_remaining from public.user_credits where user_id=$1", [userId]);
         reply(result.rows[0]); return;
       }
-      if (url.pathname === "/rest/v1/game_sessions") { reply([]); return; }
+      if (url.pathname === "/rest/v1/game_sessions") {
+        const id=url.searchParams.get("id")?.slice(3);
+        if(id){
+          const data=await db.query("select review_snapshot from public.game_sessions where user_id=$1 and id=$2",[userId,id]);
+          reply(data.rows[0]);return;
+        }
+        reply([]);return;
+      }
       reply({ message: `Unhandled test endpoint: ${url.pathname}` }, 404);
     } catch (error) { reply({ code: "P0001", message: (error as Error).message }, 400); }
   });
@@ -72,6 +100,30 @@ async function signIn(page: Page) {
   await page.locator('form button[type="submit"]').click();
   await expect(page.getByRole("button", { name: "入座", exact: true })).toBeVisible();
 }
+
+test("teaches a protected tactic and syncs its state across English and Chinese screens",async({page})=>{
+  await signIn(page);
+  await page.getByRole("link",{name:"经验库"}).click();
+  await page.getByRole("button",{name:"教授 AI"}).click();
+  await page.locator("textarea").nth(0).fill("先看票型");
+  await page.locator("textarea").nth(1).fill("连续否决后，比较两次队伍变化再投票。");
+  await page.getByRole("button",{name:"保存",exact:true}).click();
+  await expect(page.getByRole("button",{name:"解除锁定"})).toBeVisible();
+  await page.getByRole("button",{name:"必带",exact:true}).click();
+  await expect(page.getByRole("button",{name:"必带",exact:true})).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByRole("heading",{name:/经验库/})).toBeInViewport();
+  await page.evaluate(()=>localStorage.setItem("avalon.locale","en"));
+  await page.setViewportSize({width:390,height:844});
+  await page.reload();
+  await page.getByRole("button",{name:/先看票型/}).click();
+  await expect(page.getByRole("button",{name:"Always include",exact:true})).toHaveAttribute("aria-pressed","true");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole("button",{name:"Disabled",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Disabled",exact:true})).toHaveAttribute("aria-pressed","true");
+  page.on("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"Delete",exact:true}).click();
+  await expect.poll(async()=>(await (await page.request.get("/api/experience")).json()).entries.length).toBe(0);
+});
 
 test("a page refreshes an expiring auth cookie before the next API request", async ({ context, baseURL }) => {
   const session = {
@@ -260,4 +312,108 @@ test("offers checkout from account credits and a rejected start, then refreshes 
     await expect(purchase.getByRole("link", { name: "前往爱猹收购买" })).toBeVisible();
     expect(purchases).toBe(2);
   } finally { await context.close(); }
+});
+
+test("platform learns after close, another Merlin cites the locked strategy and disabling it excludes it next game", async ({
+  page,
+  context,
+}) => {
+  await signIn(page);
+  const api = context.request;
+  const active = (await (await api.get("/api/active-game")).json()).summary;
+  if (active)
+    expect(
+      (await api.delete("/api/active-game", { data: { gameId: active.gameId, takeover: true } })).ok(),
+    ).toBeTruthy();
+  await db.query("update public.user_credits set games_remaining=3 where user_id=$1", [userId]);
+  async function play(seed: number, expected?: string) {
+    const initial = savedGame(seed);
+    for (const p of initial.checkpoint.state.players)
+      if (p.persona) p.persona.name = "persona-" + seed + "-" + p.id;
+    const harness = resolveProductionHarnesses(5);
+    initial.aiMode = "remote";
+    initial.locale = "zh";
+    initial.schemaVersion = 5;
+    initial.checkpoint.history = newHistoryCheckpoint(harness);
+    initial.checkpoint.memory = newMemoryCheckpoint(harness);
+    initial.checkpoint.experience = { ref: initial.gameId, configs: harness.map((c) => c.experience!) };
+    const created = await api.post("/api/game-sessions", {
+      data: { snapshot: initial, writerId: crypto.randomUUID() },
+    });
+    expect(created.ok()).toBeTruthy();
+    const { snapshot, library, handle } = await created.json();
+    expect(snapshot.checkpoint.history).toEqual(initial.checkpoint.history);
+    expect(snapshot.checkpoint.memory).toEqual(initial.checkpoint.memory);
+    expect(snapshot.checkpoint.experience).toEqual(initial.checkpoint.experience);
+    const id = snapshot.gameSessionId;
+    const rng = createRng(snapshot.rngState),
+      decisions: DecisionRecord[] = [];
+    const mock = createMockAiClient(rng);
+    let sent = false;
+    await runGame({
+      state: snapshot.checkpoint.state,
+      checkpoint: snapshot.checkpoint,
+      rng,
+      experienceSnapshot: library,
+      client: {
+        async decide(req) {
+          const target = req.kind === "VOTE" && req.view.selfRole === "MERLIN";
+          expect(req.experience?.map((e) => e.id) ?? []).toEqual(target && expected ? [expected] : []);
+          if (!sent && target) {
+            sent = true;
+            const response = await api.post("/api/ai", {
+              headers: { "X-Game-Session-Id": id, "X-Active-Game": JSON.stringify(handle) },
+              data: req,
+            });
+            expect(response.status()).toBe(200);
+            const result = await response.json();
+            expect(result.fallback).toBe(false);
+            expect(result.usedExperienceIds ?? []).toEqual(expected ? [expected] : []);
+            return result;
+          }
+          return mock.decide(req);
+        },
+      },
+      hooks: {
+        async onCheckpoint(cp, record) {
+          if (record) decisions.push(record);
+          if ((!sent && cp.batch?.base.phase === "TEAM_VOTE") || cp.state.phase === "GAME_OVER") {
+            snapshot.checkpoint = cp;
+            snapshot.decisions = decisions;
+            handle.revision++;
+            const saved = await api.put("/api/active-game", { data: { handle, snapshot } });
+            expect(saved.status()).toBe(200);
+          }
+        },
+      },
+    });
+    expect((await api.post("/api/active-game/finish", { data: handle })).status()).toBe(200);
+    expect(sent).toBe(true);
+    const citations = decisions.flatMap((record) => record.experienceTrace?.used ?? []);
+    expect([...new Set(citations)]).toEqual(expected ? [expected] : []);
+    if (seed === 31) await page.close();
+    const status = async () => (await api.get("/api/game-sessions/" + id + "/learning")).json();
+    await expect.poll(async () => (await status())?.stage, { timeout: 20000 }).toBe("complete");
+    expect((await status()).steps).toHaveLength(6);
+    expect(
+      (await db.query("select ai_calls_used from public.game_sessions where id=$1", [id])).rows[0],
+    ).toEqual({ ai_calls_used: 1 });
+    return { id, status };
+  }
+  const { id, status } = await play(31);
+  const history = await context.newPage();
+  await history.goto("/reviews/" + id);
+  await expect(history.getByText("新增 · 识别换队理由")).toBeVisible();
+  await history.getByRole("button", { name: "锁定经验" }).click();
+  await expect.poll(async () => (await status()).summary.changes[0].current.locked).toBe(true);
+  const entryId = (await status()).summary.changes[0].id;
+  await play(42, entryId);
+  const library = async () => (await (await api.get("/api/experience")).json()).entries;
+  expect((await library())[0].stats.used).toBeGreaterThan(0);
+  await history.getByRole("button", { name: "停用", exact: true }).click();
+  await expect.poll(async () => (await status()).summary.changes[0].current.mode).toBe("DISABLED");
+  await play(44);
+  expect(await library()).toMatchObject([{ id: entryId, mode: "DISABLED", locked: true }]);
+  await history.reload();
+  await expect(history.getByText("新增 · 识别换队理由")).toBeVisible();
 });

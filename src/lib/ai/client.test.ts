@@ -1,3 +1,4 @@
+import type { AiDecisionRequest } from "./decision";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createConfig } from "../game/config";
 import { getLegalActions } from "../game/legal";
@@ -7,7 +8,6 @@ import { toPlayerView } from "../game/view";
 import {
   createPending,
   type AiDecisionKind,
-  type AiDecisionRequest,
   type GameState,
   type PendingState,
   type Persona,
@@ -723,6 +723,21 @@ describe("重试", () => {
 });
 
 describe("兜底", () => {
+  it("重试及最终 Mock 组队说明不会重新注入关闭的人设", async () => {
+    const { fetchFn, calls } = fakeProvider([{ content: "{}" }]);
+    const req = makeReq(build({ phase: "TEAM_BUILDING", proposedTeam: null }), 3, "TEAM_PROPOSAL", 1);
+    const result = await createAiClient(CONFIG(fetchFn)).decide({
+      ...req, harness: { context: { includePersona: false } },
+    });
+    expect(result.fallback).toBe(true);
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(JSON.stringify(call.body.messages)).not.toContain(req.persona.name);
+    }
+    expect(result.payload.statement).toContain("座位 4");
+    expect(result.payload.statement).not.toContain(req.persona.name);
+  });
+
   it("重试用尽 → fallback true，且交出的是一个合法动作", async () => {
     const provider = fakeProvider([{ content: "永远不合格" }]);
     const req = makeReq(build(), 2, "VOTE");

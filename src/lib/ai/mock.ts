@@ -13,16 +13,16 @@
  * mock 于是自己从 view 里选人——注意是从 **view** 而不是从 GameState，
  * 它拿到的信息必须和真实 LLM 一模一样，否则调通了也不算调通。
  */
+import type { AiClient, AiDecisionRequest, AiDecisionResult } from "./decision";
 import { pick, shuffle } from "../game/rng";
+import { resolveHarnessConfig, usesBeliefs } from "./harness/config";
+import { isSpeech, type MemoryUpdate } from "./harness/belief";
 import { PROMPT_COPY } from "./prompt-copy";
 import {
   EngineError,
   type ActionType,
-  type AiClient,
   type AiDecisionKind,
   type AiDecisionPayload,
-  type AiDecisionRequest,
-  type AiDecisionResult,
   type GameAction,
   type PlayerId,
   type PlayerView,
@@ -72,11 +72,11 @@ function requireActions<T extends ActionType>(
  * 【mock 也要分语言】它是 dev 用的，但**会渲染进 SpeechFeed**——
  * 英文界面配一屏中文的 [mock] 发言，跟真实模式下 AI 说中文是同一种半成品。
  */
-function mockText(req: AiDecisionRequest<AiDecisionKind>, topic: string): string {
+function mockText(req: AiDecisionRequest<AiDecisionKind>, topic: string, includePersona: boolean): string {
   const { view, persona } = req;
   const c = PROMPT_COPY[req.locale];
   return c.mock.text(
-    persona.name,
+    includePersona ? persona.name : null,
     c.seat(view.selfId),
     c.nth(view.missionIndex),
     topic,
@@ -108,6 +108,7 @@ function buildPayload(
 ): AiDecisionPayload[AiDecisionKind] {
   const { view } = req;
   const mock = PROMPT_COPY[req.locale].mock;
+  const { includePersona } = resolveHarnessConfig(req.harness).context;
 
   switch (req.kind) {
     case "TEAM_PROPOSAL": {
@@ -122,7 +123,7 @@ function buildPayload(
       return {
         reasoning: mock.reasoningTeam(view.players.length, view.currentMission.teamSize),
         team,
-        statement: mockText(req, mock.topicProposal),
+        statement: mockText(req, mock.topicProposal, includePersona),
       };
     }
 
@@ -130,7 +131,7 @@ function buildPayload(
       requireActions(req, "SPEAK");
       return {
         reasoning: mock.reasoningSpeech,
-        content: mockText(req, mock.topicSpeech),
+        content: mockText(req, mock.topicSpeech, includePersona),
         suspicions: mockSuspicions(view, rng),
       };
 
@@ -165,8 +166,7 @@ function buildPayload(
 /**
  * debug.prompt 的占位。
  *
- * 刻意不调用 buildPrompt——它现在还是 throw。等 prompt.ts 落地后可以换成真的，
- * 那时 mock 顺带成为 prompt 构建的冒烟测试（零 token 跑完整局）。
+ * Mock 直接选择合法动作，无需构造模型提示词。
  */
 function promptStub(req: AiDecisionRequest<AiDecisionKind>): string {
   return `[mock] kind=${req.kind} phase=${req.view.phase} seat=${req.view.selfId} legalActions=${req.legalActions.length}`;
@@ -189,8 +189,30 @@ export function createMockAiClient(rng: RngFn): AiClient {
       // 自己的输出也过一遍 schema：mock 与真实 client 必须交出同一形状的东西，
       // 否则 orchestrator 在 mock 下调通了，换真实 client 又会炸
       const payload = AI_SCHEMAS[req.kind].parse(buildPayload(req, rng));
+      // Reuse the sampled suspicions and reasoning without advancing the game RNG.
+      const memoryUpdate: MemoryUpdate | undefined = usesBeliefs(req.harness?.memory?.strategy ?? "none") ? {
+        roleNotes: [`[mock] ${req.kind} ${payload.reasoning}`.slice(0, 100)],
+        ...("suspicions" in payload && payload.suspicions?.length ? {
+          playerBeliefs: payload.suspicions.map(s => ({ playerId: s.playerId, evilProbability: s.score })),
+        } : {}),
+      } : undefined;
+      if (memoryUpdate && req.harness?.memory?.reflection === "social_v1") {
+        const target = (req.view.selfId + 1) % req.view.players.length;
+        const trust = (req.view.missionHistory.length + 1) / 6;
+        const patch = { playerId: target, trust, perceivedBy: { evilProbability: 0.5 },
+          evidence: ["[mock] " + req.kind] };
+        const players = memoryUpdate.playerBeliefs ?? [];
+        const existing = players.find(p => p.playerId === target);
+        if (existing) Object.assign(existing, patch);
+        else memoryUpdate.playerBeliefs = [...players, patch];
+        if (isSpeech(req.kind)) memoryUpdate.speechPrediction = {
+          playerId: target, approve: true, suspicion: "same", reason: "[mock]",
+        };
+      }
       return {
         payload,
+        ...(req.experience?.[0] && { usedExperienceIds: [req.experience[0].id] }),
+        ...(memoryUpdate ? { memoryUpdate } : {}),
         fallback: false,
         debug: {
           prompt: promptStub(req),

@@ -36,6 +36,11 @@ function createPromptCopy(c: LocaleContent) {
 
   return {
     titles: c.titles,
+    reflection: c.reflection,
+    memory: {
+      ...c.memory,
+      update: (roles: string[]) => fill(c.memory.update, { roles: roles.join(", ") }),
+    },
     header: (title: string) => fill(c.header, { title }),
     ref: (title: string) => fill(c.ref, { title }),
     seat: (id: PlayerId) => fill(c.seat, { seat: toDisplaySeatNumber(id) }),
@@ -69,8 +74,10 @@ function createPromptCopy(c: LocaleContent) {
 
     identity: {
       ...identity,
-      line: (seatText: string, name: string, roleLabel: string, team: string) =>
-        fill(identity.line, { seatText, name, roleLabel, team }),
+      line: (seatText: string, name: string | null, roleLabel: string, team: string) =>
+        name === null
+          ? fill(identity.lineWithoutName, { seatText, roleLabel, team })
+          : fill(identity.line, { seatText, name, roleLabel, team }),
       ability: (ability: string) => fill(identity.ability, { ability }),
     },
     knowledge: {
@@ -103,6 +110,16 @@ function createPromptCopy(c: LocaleContent) {
       },
       proposedTeam: (list: string) => fill(situation.proposedTeam, { list }),
       speakingOrder: (list: string) => fill(situation.speakingOrder, { list }),
+    },
+    compactHistory: {
+      ...c.compactHistory,
+      mission: (id: string, leader: number, team: string, fails: number, succeeded: boolean) =>
+        fill(c.compactHistory.mission, { id, leader, team, fails,
+          result: succeeded ? history.missionSucceeded : history.missionFailed }),
+      proposal: (id: string, leader: number, team: string, result: string) =>
+        fill(c.compactHistory.proposal, { id, leader, team, result }),
+      votes: (approved: boolean, yes: string, no: string) =>
+        fill(c.compactHistory.votes, { yes, no, result: approved ? history.proposalApproved : history.proposalRejected }),
     },
     history: {
       missionsEmpty: history.missionsEmpty,
@@ -191,8 +208,10 @@ function createPromptCopy(c: LocaleContent) {
     mock: {
       topicProposal: mock.topicProposal,
       topicSpeech: mock.topicSpeech,
-      text: (name: string, seatText: string, nth: string, topic: string, good: number, evil: number, rejectCount: number) =>
-        fill(mock.text, { name, seatText, nth, topic, good, evil, rejectCount }),
+      text: (name: string | null, seatText: string, nth: string, topic: string, good: number, evil: number, rejectCount: number) =>
+        name === null
+          ? fill(mock.textWithoutName, { seatText, nth, topic, good, evil, rejectCount })
+          : fill(mock.text, { name, seatText, nth, topic, good, evil, rejectCount }),
       reasoningTeam: (playerCount: number, teamSize: number) => fill(mock.reasoningTeam, { playerCount, teamSize }),
       reasoningSpeech: mock.reasoningSpeech,
       reasoningVote: (approve: boolean) => fill(mock.reasoningVote, { vote: approve ? mock.voteApprove : mock.voteReject }),

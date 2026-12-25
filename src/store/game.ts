@@ -15,7 +15,6 @@ import {
   reduce,
   toPlayerView,
   toSpectatorView,
-  type AiClient,
   type AiDecisionKind,
   type GameAction,
   type GameConfig,
@@ -35,6 +34,10 @@ import { localeAtom } from "@/i18n/locale-atom";
 import { MESSAGES, type Messages } from "@/i18n/messages";
 import { AiError, type AiErrorCode } from "@/lib/ai/errors";
 import { createMockAiClient } from "@/lib/ai/mock";
+import type { AiClient } from "@/lib/ai/decision";
+import { resolveProductionHarnesses } from "@/lib/ai/harness/production";
+import { newHistoryCheckpoint } from "@/lib/ai/harness/config";
+import { newMemoryCheckpoint, rewindMemory } from "@/lib/ai/harness/memory";
 import {
   runGame,
   type DecisionRecord,
@@ -43,7 +46,8 @@ import {
 import { createRemoteAiClient } from "@/lib/ai/remote";
 import type { UserLlmConfig } from "@/lib/ai/user-config";
 import { PREVIEW_AVATAR_SEED } from "@/lib/seat-avatar";
-import { createSavedReviewSnapshot } from "@/lib/reviews";
+import { createSavedReviewSnapshot, reviewDecision } from "@/lib/reviews";
+import { projectReflection } from "@/lib/reflection-review";
 import { GAME_REVIEWS_CHANGED_EVENT } from "@/lib/credits/events";
 import { GAME_CREDITS_CHANGED_EVENT } from "@/lib/credits/events";
 import { ActiveGamePersistence, SaveError } from "@/lib/active-game/client";
@@ -52,6 +56,9 @@ import type { StatefulRng } from "@/lib/game/rng";
 import { isClientAuthRequired } from "@/lib/supabase/config";
 import { SpeechPlayer, VOICE_STORAGE_KEY } from "@/lib/tts/playback";
 
+import { defaults as experienceDefaults, type ExperienceSnapshot } from "@/lib/ai/harness/experience/model";
+const experienceLibraryAtom = atom<ExperienceSnapshot | undefined>(undefined);
+export const learningSessionAtom = atom<string | null>(null);
 const persistenceAtom = atom<ActiveGamePersistence | null>(null);
 const persistenceOwnerAtom = atom<string | undefined>(undefined);
 const checkpointAtom = atom<RunCheckpoint | null>(null);
@@ -96,7 +103,9 @@ function snapshotOf(get: Getter): ActiveGameSnapshot {
   });
   const checkpoint = get(checkpointAtom) ?? { state, batch: null };
   return {
-    schemaVersion: 1, gameId: get(activeGameIdAtom)!, gameSessionId: get(gameSessionIdAtom), savedAt: new Date().toISOString(),
+    schemaVersion: checkpoint.experience ? 5 : checkpoint.memory?.configs.some(c => c.reflection === "social_v1") ? 4 :
+      checkpoint.history ? 3 : checkpoint.memory ? 2 : 1,
+    gameId: get(activeGameIdAtom)!, gameSessionId: get(gameSessionIdAtom), savedAt: new Date().toISOString(),
     checkpoint: { ...checkpoint, batch: checkpoint.batch ? {
       ...checkpoint.batch, turns: checkpoint.batch.turns.map(turn => turn ? { ...turn, record: turn.record ? compact(turn.record) : null } : null),
     } : null }, decisions: get(decisionsAtom).map(compact),
@@ -170,6 +179,7 @@ export const beginGameAtom = atom(null, async (get, set, input: CreateGameInput)
     const envelope = await persistence.start(parseActiveGameSnapshot(snapshotOf(get)));
     if (get(persistenceAtom) !== persistence) return;
     set(gameSessionIdAtom, envelope.snapshot.gameSessionId);
+    set(experienceLibraryAtom,envelope.library);
     window.dispatchEvent(new Event(GAME_CREDITS_CHANGED_EVENT));
   } catch (error) {
     if (get(persistenceAtom) !== persistence) return;
@@ -190,13 +200,14 @@ export const resumeSavedGameAtom = atom(null, async (get, set, input: { gameId: 
   set(recoveryErrorCodeAtom, null);
   try {
     get(abortAtom)?.abort();
-    const { snapshot } = await persistence.resume(input.gameId, input.takeover ?? false);
+    const { snapshot, library } = await persistence.resume(input.gameId, input.takeover ?? false);
     if (get(persistenceAtom) !== persistence) return;
     if (snapshot.model && !input.apiKey?.trim()) {
       await persistence.release();
       throw new SaveError("API_KEY_REQUIRED");
     }
     set(resetGameAtom);
+    set(experienceLibraryAtom,library);
     set(activeGameIdAtom, snapshot.gameId);
     set(gameSessionIdAtom, snapshot.gameSessionId);
     set(gameStateAtom, snapshot.checkpoint.state);
@@ -268,11 +279,28 @@ export const restartGameAtom = atom(null, async (get, set) => {
   else { set(resetGameAtom); await set(refreshRecoveryAtom); }
 });
 
+async function continueLearning(id:string,apiKey:string) {
+  // One bounded batch per request. The key never enters a durable queue.
+  try {
+    for(let i=0;i<10;i++) {
+      const response=await fetch("/api/game-sessions/"+id+"/learning/continue",{
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey}),
+      });
+      if(!response.ok || !(await response.json()).more) break;
+    }
+  } catch { /* The review panel offers continuation. */ }
+}
 export const retryFinishAtom = atom(null, async (get, set) => {
   const persistence = get(persistenceAtom);
   if (!persistence?.envelope || get(gameStateAtom)?.phase !== "GAME_OVER") return;
   try {
+    const id = get(gameSessionIdAtom), model = get(gameUserLlmConfigAtom);
+    const learn = get(checkpointAtom)?.experience?.configs.some(c=>c.learn);
     await persistence.finish();
+    if (id && learn && get(persistenceAtom) === persistence && get(gameSessionIdAtom)===id) {
+      set(learningSessionAtom,id);
+      if (model) void continueLearning(id,model.apiKey);
+    }
     if (get(persistenceAtom) !== persistence) return;
     set(recoveryErrorCodeAtom, null);
     window.dispatchEvent(new Event(GAME_REVIEWS_CHANGED_EVENT));
@@ -466,9 +494,15 @@ export const teamConstraintAtom = atom<TeamConstraint | null>((get) => {
 });
 
 /** 只在引擎通过 view.reveal 公开终局信息后提供 AI 心证。 */
+export const reviewReflectionAtom = atom(get => {
+  const view = get(viewAtom);
+  if (!view?.reveal) return undefined;
+  return projectReflection(view, get(decisionsAtom), get(checkpointAtom)?.memory);
+});
+
 export const reviewDecisionsAtom = atom<readonly DecisionRecord[]>((get) => {
   if (get(viewAtom)?.reveal == null) return EMPTY_DECISIONS;
-  return get(decisionsAtom);
+  return get(decisionsAtom).map(reviewDecision);
 });
 
 /** 实时心证仅供全 AI 观战使用。MindPanel 再按已翻开的座位过滤显示。 */
@@ -476,7 +510,7 @@ export const liveDecisionsAtom = atom<readonly DecisionRecord[]>((get) => {
   if (get(mySeatAtom) !== null) return EMPTY_DECISIONS;
   const records = get(decisionsAtom);
   const queued = get(queuedSpeechCountAtom);
-  return queued ? records.slice(0, -queued) : records;
+  return (queued ? records.slice(0, -queued) : records).map(reviewDecision);
 });
 
 // ---------------------------------------------------------------------------
@@ -936,7 +970,11 @@ export const createGameAtom = atom(null, (_get, set, input: CreateGameInput) => 
     set(activeGameIdAtom, crypto.randomUUID());
     set(gameLocaleAtom, _get(localeAtom));
     set(gameAiModeAtom, _get(aiModeAtom));
-    set(checkpointAtom, { state, batch: null });
+    const harnesses = resolveProductionHarnesses(config.playerCount);
+    const configs = harnesses.map(c=>c.experience??experienceDefaults);
+    const experience = _get(persistenceAtom)?.owner && _get(aiModeAtom)==="remote" && configs.some(c=>c.learn || c.use)
+      ? {ref:_get(activeGameIdAtom)!,configs} : undefined;
+    set(checkpointAtom, { state, batch: null, experience, memory: newMemoryCheckpoint(harnesses), history: newHistoryCheckpoint(harnesses) });
     set(mySeatAtom, humanSeat);
     set(gameSessionIdAtom, input.gameSessionId ?? null);
     set(gameUserLlmConfigAtom, input.userLlmConfig ?? null);
@@ -1044,6 +1082,8 @@ export const runGameAtom = atom(null, async (get, set) => {
     const final = await runGame({
       state,
       checkpoint: get(checkpointAtom) ?? undefined,
+      experienceSnapshot:get(experienceLibraryAtom),
+      committedDecisions: get(decisionsAtom),
       isolatedRng: true,
       ...(get(gameAiModeAtom) === "mock" ? { clientForTurn: (turnRng: RngFn) => withThinking(createMockAiClient(turnRng), set) } : {}),
       client,
@@ -1135,7 +1175,9 @@ export const confirmEarlyAssassinationAtom = atom(null, (get, set) => {
   set(thinkingAtom, EMPTY_THINKING);
   set(errorSourceAtom, null);
   set(gameStateAtom, next);
-  set(checkpointAtom, { state: next, batch: null });
+  const { memory, history, experience } = get(checkpointAtom) ?? {};
+  set(checkpointAtom, { state: next, batch: null, history, experience,
+    ...(memory ? { memory: rewindMemory(memory, get(decisionsAtom).length) } : {}) });
   // The driver persists its new checkpoint before asking the assassin for a target.
   set(runStatusAtom, "ready");
   return set(runGameAtom);
@@ -1157,6 +1199,7 @@ async function saveFinishedReview(get: Getter, set: Setter): Promise<void> {
   const snapshot = createSavedReviewSnapshot({
     view: get(viewAtom),
     decisions: get(reviewDecisionsAtom),
+    reflection: get(reviewReflectionAtom),
     avatarSeed: get(seatAvatarSeedAtom),
   });
   if (!snapshot) return;
@@ -1213,6 +1256,8 @@ export const resetGameAtom = atom(null, (get, set) => {
   set(rngAtom, null);
   set(gameSessionIdAtom, null);
   set(gameUserLlmConfigAtom, null);
+  set(experienceLibraryAtom,undefined);
+  set(learningSessionAtom,null);
   set(checkpointAtom, null);
   set(activeGameIdAtom, null);
   set(runStatusAtom, "idle");

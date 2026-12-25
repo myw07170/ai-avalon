@@ -2,10 +2,27 @@ import { describe, expect, it } from "vitest";
 import { createRng } from "../game";
 import { runGame, type RunCheckpoint, type DecisionRecord } from "../ai/orchestrator";
 import { createMockAiClient } from "../ai/mock";
+import { newHistoryCheckpoint, resolveGameHarnesses } from "../ai/harness/config";
+import { newMemoryCheckpoint } from "../ai/harness/memory";
 import { parseActiveGameSnapshot, summarizeActiveGame } from "./snapshot";
 import { savedGame } from "./test-helpers";
 
 describe("durable game checkpoints", () => {
+  it("retains even a budget-only override and rejects mismatched history versions and seats", () => {
+    const snap = savedGame();
+    const configs = resolveGameHarnesses(5, { context: { history: { maxCompressedChars: 123 } } });
+    const memory = newMemoryCheckpoint(configs);
+    const history = newHistoryCheckpoint(configs)!;
+    const checkpoint = { ...snap.checkpoint, memory, history };
+    expect(parseActiveGameSnapshot({ ...snap, schemaVersion: 3, checkpoint }).checkpoint.history).toEqual(history);
+    for (const invalid of [{ schemaVersion: 2, checkpoint }, { schemaVersion: 1, checkpoint },
+      ...[undefined, { configs: history.configs.slice(1) }, { configs: [...history.configs.slice(1), {}] },
+        { configs: history.configs.map(c => ({ ...c, strategy: "none" })) }].map(history =>
+        ({ schemaVersion: 3, checkpoint: { ...checkpoint, history } })),
+      { schemaVersion: 3, checkpoint: { ...checkpoint, memory: undefined } }]) {
+      expect(() => parseActiveGameSnapshot({ ...snap, ...invalid })).toThrow("INVALID_SAVE");
+    }
+  });
   it("restores the RNG accumulator without changing its sequence", () => {
     const rng = createRng(129);
     Array.from({ length: 27 }, rng);

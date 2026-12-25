@@ -87,6 +87,7 @@ export async function saveGameReview({
     })
     .eq("id", sessionId)
     .eq("user_id", userId)
+    .eq("status", "active")
     .select("id")
     .single();
 

@@ -48,7 +48,7 @@ export class ActiveGamePersistence {
     return value;
   }
   private write(value: Backup) {
-    try { this.storage.setItem(this.key, JSON.stringify(value)); }
+    try { this.storage.setItem(this.key, JSON.stringify({ ...value, library: undefined })); }
     catch { if (!this.owner) throw new SaveError("LOCAL_UNAVAILABLE"); this.onLocalFailure(); }
   }
   private async localLock<T>(run: () => T | Promise<T>): Promise<T> {

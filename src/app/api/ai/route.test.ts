@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRemoteAiClient } from "@/lib/ai/remote";
+import { buildPrompt } from "@/lib/ai/prompt";
+import type { AiDecisionRequest } from "@/lib/ai/decision";
 import { createConfig } from "@/lib/game/config";
 import { getLegalActions } from "@/lib/game/legal";
 import { createRng } from "@/lib/game/rng";
@@ -190,7 +193,7 @@ describe("locale 穿过 HTTP 边界", () => {
 
     // 段头换成了 markdown 标题，正文是英文规则
     expect(prompt.startsWith("## ")).toBe(true);
-    expect(prompt).toContain("You are playing Avalon");
+    expect(prompt).toContain("You are a player in Avalon");
     // 中文段头一个都不该剩
     expect(prompt).not.toContain("【游戏】");
   });
@@ -202,7 +205,7 @@ describe("locale 穿过 HTTP 边界", () => {
     const prompt = await promptOf({ ...validBody(), locale: "zh" });
 
     expect(prompt.startsWith("【游戏】")).toBe(true);
-    expect(prompt).not.toContain("You are playing Avalon");
+    expect(prompt).not.toContain("You are a player in Avalon");
   });
 
   it("请求里没有 locale 时回退中文，而不是 400", async () => {
@@ -223,6 +226,135 @@ describe("locale 穿过 HTTP 边界", () => {
     const response = await post({ ...validBody(), locale: "fr" });
 
     expect(response.status).toBe(400);
+  });
+});
+
+describe("Harness 穿过 HTTP 边界", () => {
+  it.each([
+    { includePersona: true, includePerspective: true },
+    { includePersona: false, includePerspective: true },
+    { includePersona: true, includePerspective: false },
+    { includePersona: false, includePerspective: false },
+  ])("Remote → POST → provider %j", async context => {
+    configureEnv();
+    const provider = stubProvider(VOTE_JSON);
+    const state = voteState();
+    const req: AiDecisionRequest<"VOTE"> = {
+      kind: "VOTE", locale: "zh", maxRetries: 2, harness: { context },
+      view: toPlayerView(state, 1), persona: state.players[1]!.persona!,
+      legalActions: getLegalActions(state, 1),
+    };
+    const client = createRemoteAiClient({
+      fetchFn: (url, init) => POST(new Request(new URL(url, "http://localhost"), init)),
+    });
+    const result = await client.decide(req);
+    expect(result.payload.approve).toBe(true);
+    expect(provider.calls).toBe(1);
+    const body = JSON.parse(String(provider.requests[0]!.body));
+    expect(body.messages).toEqual([{ role: "user", content: buildPrompt(req) }]);
+    expect(body).not.toHaveProperty("harness");
+    const prompt = body.messages[0].content;
+    expect(prompt.includes("【你的人设】")).toBe(context.includePersona);
+    expect(prompt.includes("P1")).toBe(context.includePersona);
+    expect(prompt.includes("【你的视角】")).toBe(context.includePerspective);
+  });
+
+  it.each([null, { context: { includePersona: 0 } }, { prompt: "override" },
+    { memory: { strategy: "none", reflection: "social_v1" } },
+    { memory: { strategy: "sliding_window", reflection: "social_v1" } },
+    { memory: { strategy: "hybrid", reflection: "unknown" } },
+    { context: { history: { strategy: "unknown" } } }, { context: { history: { windowSize: 0 } } },
+    { context: { history: { maxCompressedChars: 16001 } } }, { context: { history: { unexpected: 1 } } },
+    { context: { maxRetries: 99 } }, { harnessByPlayer: {} },
+  ])("非法配置在扣额和上游调用前返回 400 %j", async harness => {
+    configureEnv();
+    supabaseMocks.authRequired = true;
+    supabaseMocks.requireAuthenticatedUser.mockResolvedValue({ userId: "user" });
+    const provider = stubProvider(VOTE_JSON);
+    const response = await post({ ...validBody(), harness }, { "X-Game-Session-Id": "session" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "BAD_REQUEST" });
+    expect(supabaseMocks.consumeAiCall).not.toHaveBeenCalled();
+    expect(supabaseMocks.recordUserAiCall).not.toHaveBeenCalled();
+    expect(provider.calls).toBe(0);
+  });
+
+  it("存档请求保留座位历史配置，经 Remote 和 POST 生成相同的压缩 Prompt", async () => {
+    configureEnv();
+    const provider = stubProvider(VOTE_JSON);
+    const state = voteState();
+    state.speeches = [0, 1].map(attempt => ({ seq: attempt, attempt, missionIndex: 0, playerId: 2,
+      phase: "PROPOSAL_DISCUSSION", content: attempt ? "最新发言" : "我反对。被压缩的旧原文" }));
+    const req: AiDecisionRequest<"VOTE"> = {
+      kind: "VOTE", locale: "zh", maxRetries: 0, view: toPlayerView(state, 2),
+      persona: state.players[2]!.persona!, legalActions: getLegalActions(state, 2),
+      harness: { context: { history: { strategy: "hybrid", windowSize: 1 } }, memory: { strategy: "sliding_window" } },
+      memory: { selfId: 2, recent: [JSON.stringify({ mission: 1, attempt: 1, kind: "SPEECH",
+        reasoning: "本人推理", action: { content: state.speeches[0]!.content } })] },
+    };
+    await createRemoteAiClient({ activeGameHeader: () => "handle",
+      fetchFn: (url, init) => POST(new Request(new URL(url, "http://localhost"), init)) }).decide(req);
+    expect(provider.calls).toBe(1);
+    const body = JSON.parse(String(provider.requests[0]!.body));
+    expect(body.messages).toEqual([{ role: "user", content: buildPrompt(req) }]);
+    expect(body.messages[0].content).toContain("我反对。");
+    expect(body.messages[0].content).toContain("最新发言");
+    expect(body.messages[0].content).toContain("本人推理");
+    expect(body.messages[0].content).not.toContain("被压缩的旧原文");
+    expect(body).not.toHaveProperty("harness");
+  });
+
+  it("存档请求保留 Persona 和 Perspective 限制", async () => {
+    configureEnv();
+    const provider = stubProvider(VOTE_JSON);
+    const headers = { "X-Active-Game": "handle" };
+    const disabled = { context: { includePerspective: false } };
+    expect((await post({ ...validBody(), harness: disabled }, headers)).status).toBe(400);
+    expect(provider.calls).toBe(0);
+    expect((await post({ ...validBody(), harness: {} }, headers)).status).toBe(200);
+  });
+
+  it("isolates social memory and validates the previous prediction against a public speech", async () => {
+    configureEnv();
+    const provider = stubProvider(JSON.stringify({ reasoning: "ok", approve: true,
+      memoryUpdate: { playerBeliefs: [{ playerId: 1, trust: 0.8, perceivedBy: { evilProbability: 0.3 } }] } }));
+    const state = voteState();
+    state.speeches = [{ seq: 0, attempt: 0, missionIndex: 0, playerId: 2,
+      phase: "PROPOSAL_DISCUSSION", content: "ok" }];
+    const body = { ...validBody(), view: toPlayerView(state, 2),
+      harness: { memory: { strategy: "structured", reflection: "social_v1" } } };
+    const prior = { mission: 1, attempt: 1, prediction: { playerId: 1, approve: false, reason: "forecast-test" }, reviewed: false };
+    const reflection = { first: false, afterMission: false, afterVote: false, prior };
+    const memory = { selfId: 2, reflection };
+    expect((await post({ ...body, memory: { ...memory, selfId: 1 } })).status).toBe(400);
+    expect((await post({ ...body, memory, harness: { memory: { strategy: "hybrid" } } })).status).toBe(400);
+    expect((await post({ ...body, memory: { ...memory, reflection: { ...reflection, prior: { ...prior, attempt: 2 } } } })).status).toBe(400);
+    const res = await post({ ...body, memory });
+    expect(provider.calls).toBe(1);
+    expect(String(provider.requests[0]!.body)).toContain("forecast-test");
+    expect(await res.json()).toMatchObject({ payload: { approve: true }, debug: { raw: "", prompt: "" },
+      memoryUpdate: { playerBeliefs: [{ playerId: 0, trust: 0.8, perceivedBy: { evilProbability: 0.3 } }] } });
+  });
+
+  it("活动对局只接收本人记忆，模型展示编号转回内部编号，调试原文不出站", async () => {
+    configureEnv();
+    const provider = stubProvider(JSON.stringify({ reasoning: "ok", approve: true,
+      memoryUpdate: { playerBeliefs: [{ playerId: 1, confidence: 0.8 }] } }));
+    const headers = { "X-Active-Game": "handle" };
+    const belief = JSON.stringify({ currentStrategy: "only-seat-three" });
+    const req = { ...validBody(), harness: { memory: { strategy: "hybrid" } } };
+    expect((await post({ ...req, memory: { selfId: 1, belief } }, headers)).status).toBe(400);
+    expect((await post({ ...req, memory: { selfId: 2, belief, others: {} } }, headers)).status).toBe(400);
+    expect((await post({ ...req, memory: { selfId: 2, belief: '{"otherPlayers":true}' } }, headers)).status).toBe(400);
+    expect((await post({ ...req, memory: { selfId: 2, recent: ['{"pending":true}'] } }, headers)).status).toBe(400);
+    const res = await post({ ...req, memory: { selfId: 2, belief } }, headers);
+    expect(res.status).toBe(200);
+    expect(provider.calls).toBe(1);
+    expect(String(provider.requests[0]!.body)).toContain("only-seat-three");
+    expect(await res.json()).toMatchObject({
+      payload: { approve: true }, debug: { raw: "", prompt: "", attempts: 1 },
+      memoryUpdate: { playerBeliefs: [{ playerId: 0, confidence: 0.8 }] },
+    });
   });
 });
 

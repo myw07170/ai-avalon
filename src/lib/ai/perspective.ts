@@ -73,10 +73,10 @@ function riskyMissions(view: PlayerView): Array<{ missionIndex: number; failCoun
  *
  * 每一条的形状都是「事实 + 要不要提」，没有一条给出判断。
  */
-function candidates(view: PlayerView, c: PromptCopy): string[] {
+function candidates(view: PlayerView, c: PromptCopy, visibleMentions?: PlayerId[]): string[] {
   const hints: string[] = [];
 
-  const mentions = mentionedBy(view, c);
+  const mentions = visibleMentions ?? mentionedBy(view, c);
   if (mentions.length > 0) {
     hints.push(c.perspective.mentioned(c.seatList(mentions)));
   }
@@ -109,8 +109,8 @@ function candidates(view: PlayerView, c: PromptCopy): string[] {
  * 轮换而不是永远取前两条：否则"被点名"一旦触发就会永久占住两个名额，
  * 后面几条角度一辈子不会出现。
  */
-export function buildPerspective(view: PlayerView, c: PromptCopy): string[] {
-  const all = candidates(view, c);
+export function buildPerspective(view: PlayerView, c: PromptCopy, visibleMentions?: PlayerId[]): string[] {
+  const all = candidates(view, c, visibleMentions);
   if (all.length <= MAX_HINTS) return all;
 
   const start = (view.selfId + view.missionIndex) % all.length;

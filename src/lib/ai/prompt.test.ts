@@ -1,3 +1,4 @@
+import type { AiDecisionRequest } from "./decision";
 import { describe, expect, it } from "vitest";
 import enCopy from "@/data/avalon-prompt-copy.en.json";
 import zhCopy from "@/data/avalon-prompt-copy.zh.json";
@@ -10,7 +11,6 @@ import { createGame, makePlaceholderPersonas } from "../game/setup";
 import { toPlayerView } from "../game/view";
 import {
   EngineError,
-  type AiDecisionRequest,
   createPending,
   type AiDecisionKind,
   type GameState,
@@ -25,6 +25,7 @@ import {
 import { simulateGame } from "../sim/random";
 import { toDisplaySeatNumber } from "../seat-number";
 import { decisionKindOf } from "./orchestrator";
+import { DEFAULT_HARNESS_CONFIG } from "./harness/config";
 import { buildPrompt } from "./prompt";
 import { PROMPT_COPY, type SectionKey } from "./prompt-copy";
 import { AI_SCHEMAS } from "./schema";
@@ -272,7 +273,7 @@ describe("信息隔离", () => {
       const body = sectionsOf(promptFor(state, player.id, "SPEECH")).get("你知道的") ?? "";
 
       if (view.knowledge.length === 0) {
-        expect(body, `座位 ${player.id}`).toContain("没有任何额外的身份信息");
+        expect(body, `座位 ${player.id}`).toContain("你没有额外身份视野");
         // 空知识的人，这一段里连座位号都不该有
         expect(body, `座位 ${player.id}`).not.toMatch(/座位 \d/);
         continue;
@@ -481,7 +482,7 @@ describe("合法选项只从 legalActions 渲染", () => {
     expect(body).toContain("- 座位 2（你已知的坏人，不可能是梅林）");
     expect(body).toContain("- 座位 5（你已知的坏人，不可能是梅林）");
     expect(body).toContain("- 座位 8（你自己，不可能是梅林）");
-    expect(body).toContain("梅林是**好人阵营**的角色");
+    expect(body).toContain("梅林属于好人阵营");
   });
 
   /**
@@ -506,7 +507,7 @@ describe("合法选项只从 legalActions 渲染", () => {
   it("刺杀的输出格式里再钉一次排除项，且不出现角色名", () => {
     const state = build(TEN, { phase: "ASSASSINATION", goodScore: 3 });
     const body = sectionsOf(promptFor(state, 7, "ASSASSINATION")).get("输出格式") ?? "";
-    expect(body).toContain("targetId 不要填 座位 2、5、8");
+    expect(body).toContain("targetId 请从其余合法候选中选一个座位编号；座位 2、5、8 是你自己或已知坏人，必须排除");
     // 【输出格式】属于"干净段"，一个角色名都不许有——整局那条断言钝得有道理
     expect(body).not.toContain("梅林");
   });
@@ -534,10 +535,10 @@ describe("合法选项只从 legalActions 渲染", () => {
   it("规则段写明失败票数意味着什么——这是方法，不是本局情报", () => {
     const body = sectionsOf(promptFor(build(TEN), 3, "TEAM_PROPOSAL")).get("游戏") ?? "";
 
-    expect(body).toContain("只有坏人能投失败票");
-    expect(body).toContain("那车上至少有几个坏人");
+    expect(body).toContain("好人只能交成功票，坏人可交成功或失败");
+    expect(body).toContain("两张失败票说明队内至少两名坏人，无法据此指认具体哪两席");
     // 反向也要说，否则模型会把成功记录当免罪符
-    expect(body).toContain("任务成功**不代表**车上没有坏人");
+    expect(body).toContain("成功的任务里也可能有坏人");
   });
 
   it("整份 prompt 里不出现任何算好的本局结论", () => {
@@ -575,9 +576,9 @@ describe("合法选项只从 legalActions 渲染", () => {
         ),
       ).get("本次决策") ?? "";
 
-    expect(proposing).toContain("回顾【历史】");
-    expect(voting).toContain("上过出失败票的车");
-    expect(speaking).toContain("有相关任务结果时，挑最能支撑你判断的一点说出来");
+    expect(proposing).toContain("组队前看【历史】");
+    expect(voting).toContain("先看【历史】，对照当前队伍保留或换掉了哪些旧队成员");
+    expect(speaking).toContain("优先使用与当前队有关的一条公开记录");
   });
 
   /**
@@ -587,13 +588,12 @@ describe("合法选项只从 legalActions 渲染", () => {
   it("发言规则里禁场外话术、禁编造、要求立场连贯", () => {
     const body = sectionsOf(promptFor(build(TEN), 3, "SPEECH")).get("本次决策") ?? "";
 
-    expect(body).toContain("严禁场外话术");
-    // 抽象规则对弱模型不够用，反例词要真出现在 prompt 里
-    expect(body).toContain("里程碑");
-    expect(body).toContain("严禁编造");
-    expect(body).toContain("立场要连贯");
+    expect(body).toContain("避免职业类比、场外信息和项目管理术语");
+    expect(body).toContain("说清具体座位、队伍或票型");
+    expect(body).toContain("未发言的玩家、尚未揭晓的投票和匿名任务票归属都不能编造");
+    expect(body).toContain("公开立场要能接上自己之前的发言和投票");
     // 但不能变成"不许改口"——拿到新信息就该改
-    expect(body).toContain("改主意可以");
+    expect(body).toContain("若这次立场变了，说明");
   });
 
   describe("发言顺序感", () => {
@@ -610,10 +610,10 @@ describe("合法选项只从 legalActions 渲染", () => {
         ),
       ).get("本次决策") ?? "";
 
-    it("第一个开口的人被告知前面没有任何发言可引用", () => {
+    it("第一个开口的人不能假装后面的玩家已经发言", () => {
       const body = discussing(0);
       expect(body).toContain("你是第 1/10 个发言");
-      expect(body).toContain("前面几位提到");
+      expect(body).toContain("别假装后面的玩家已经发言");
     });
 
     it("中间的人拿到已发言与未发言两份名单", () => {
@@ -626,7 +626,8 @@ describe("合法选项只从 legalActions 渲染", () => {
     it("最后一个被告知别再等别人说", () => {
       const body = discussing(9);
       expect(body).toContain("你是第 10/10 个发言");
-      expect(body).toContain("别说「等座位 X 发言」");
+      expect(body).toContain("最后一个发言的人");
+      expect(body).toContain("这一轮讨论之后就进入表决");
     });
 
     /**
@@ -661,8 +662,8 @@ describe("合法选项只从 legalActions 渲染", () => {
       });
       const body = sectionsOf(promptFor(state, 0, "SPEECH")).get("你的视角") ?? "";
 
-      expect(body).toContain("把你带上了");
-      expect(body).toContain("你上过第 1 轮那趟车");
+      expect(body).toContain("你在待表决的队伍里");
+      expect(body).toContain("你上过 1 的任务队");
       // 红线：只给事实，不给结论。perspective.test.ts 里有完整的一组反向断言
       expect(body).not.toContain("可疑");
       expect(body).not.toContain("至少有");
@@ -724,10 +725,10 @@ describe("不许自曝身份", () => {
     for (const kind of ["SPEECH", "TEAM_PROPOSAL"] as const) {
       const source = kind === "SPEECH" ? state : build(TEN, { currentLeaderId: 3 });
       const body = sectionsOf(promptFor(source, 3, kind)).get("本次决策") ?? "";
-      expect(body, kind).toContain("所有人都看得见");
-      expect(body, kind).toContain("不要说出自己的真实角色");
+      expect(body, kind).toContain("公开发言会被全桌看到");
+      expect(body, kind).toContain("把真实角色、开局视野和已知身份留在私下");
       // 抽象规则对弱模型不够用，反例是实测之后补的
-      expect(body, kind).toContain("给自己贴标签");
+      expect(body, kind).toContain("避免说「作为梅林」「我是刺客」");
     }
   });
 
@@ -735,20 +736,20 @@ describe("不许自曝身份", () => {
     // 把约束写成"不许撒谎"会当场毁掉莫甘娜和派西维尔的整条对局线，
     // 和"不许自曝"只差一个字，效果差一整局
     const body = sectionsOf(promptFor(state, 1, "SPEECH")).get("本次决策") ?? "";
-    expect(body).toContain("冒充别的身份都可以");
+    expect(body).toContain("允许试探、虚张声势和伪装角色");
   });
 
   it("不公开的决策不带这段，别白烧 token", () => {
     const voteState = build(TEN, { phase: "TEAM_VOTE", proposedTeam: [1, 2, 3] });
     const body = sectionsOf(promptFor(voteState, 3, "VOTE")).get("本次决策") ?? "";
-    expect(body).not.toContain("所有人都看得见");
+    expect(body).not.toContain("公开发言会被全桌看到");
   });
 
   it("每个座位、每种决策的身份段都标明了这几行是私有的", () => {
     for (const player of state.players) {
       for (const kind of ["SPEECH", "VOTE"] as const) {
         const body = sectionsOf(promptFor(state, player.id, kind)).get("你的身份") ?? "";
-        expect(body, `${player.id} ${kind}`).toContain("只有你自己知道");
+        expect(body, `${player.id} ${kind}`).toContain("以上身份与视野供你私下判断");
       }
     }
   });
@@ -765,12 +766,12 @@ describe("好人不能投失败票，说三遍", () => {
     // 首次真实对局里好人试了 4 次失败票（合法性兜底 7.5%），
     // 只在【本次决策】那一刻说来不及——那时模型已经想好要破坏了
     const body = sectionsOf(promptFor(missionState, 2, "MISSION_CARD")).get("你的身份") ?? "";
-    expect(body).toContain("任务票就只能是成功");
+    expect(body).toContain("若你上队执行任务，必须交成功票");
   });
 
   it("坏人的身份段里没有这句", () => {
     const body = sectionsOf(promptFor(missionState, 1, "MISSION_CARD")).get("你的身份") ?? "";
-    expect(body).not.toContain("任务票就只能是成功");
+    expect(body).not.toContain("若你上队执行任务，必须交成功票");
   });
 
   it("输出格式段是最后读到的，那里再钉一次", () => {
@@ -803,8 +804,8 @@ describe("发言长度", () => {
   const state = build(TEN, { phase: "TEAM_BUILDING", currentLeaderId: 3 });
 
   it.each([
-    ["TEAM_PROPOSAL", "2-3 句", "2-3 sentences"],
-    ["SPEECH", "1-3 句", "1-3 sentences"],
+    ["TEAM_PROPOSAL", "2–3 句", "2–3 sentences"],
+    ["SPEECH", "1–3 句", "1–3 sentences"],
   ] as const)("为 %s 提供本回合的中英文句数要求", (kind, zh, en) => {
     expect(promptFor(state, 3, kind, "zh")).toContain(zh);
     expect(promptFor(state, 3, kind, "en")).toContain(en);
@@ -827,15 +828,15 @@ describe("角色专属提醒", () => {
   it("梅林的身份指南要求用公开证据引导，并提醒莫德雷德的盲区", () => {
     const merlin = sectionsOf(promptFor(state, 0, "SPEECH")).get("你的身份") ?? "";
     const servant = sectionsOf(promptFor(state, 9, "SPEECH")).get("你的身份") ?? "";
-    expect(merlin).toContain("避免公开你看到的坏人名单");
-    expect(merlin).toContain("莫德雷德不在你的视角里");
-    expect(servant).not.toContain("避免公开你看到的坏人名单");
-    expect(servant).toContain("没有任何视野信息");
+    expect(merlin).toContain("用私有视野在心里筛队，但公开发言要让别人能沿着公开证据得出相近结论");
+    expect(merlin).toContain("没看到某席是坏人，仍要留意他是否可能是莫德雷德");
+    expect(servant).not.toContain("用私有视野在心里筛队，但公开发言要让别人能沿着公开证据得出相近结论");
+    expect(servant).toContain("开局没有额外的身份视野");
   });
 
   it.each([
-    { locale: "zh", seats: "座位 1 和 座位 2 中", protection: "把两个候选座位的身份关联留在私下", risk: "刺客能认出其中的坏人队友" },
-    { locale: "en", seats: "Seat 1 and Seat 2", protection: "Keep the link between your two candidate seats private", risk: "The Assassin can recognize the Evil teammate" },
+    { locale: "zh", seats: "座位 1 和 座位 2 中", protection: "避免把两人绑定、公开二选一", risk: "刺客可能认识莫甘娜" },
+    { locale: "en", seats: "Seat 1 and Seat 2", protection: "Avoid linking the pair, presenting them as an either-or", risk: "The Assassin may know Morgana" },
   ] as const)("$locale 的候选座位和保护提醒只进入派西维尔的私有段落", ({ locale, seats, protection, risk }) => {
     const titles = PROMPT_COPY[locale].titles;
     const percival = sectionsOf(promptFor(state, 3, "TEAM_PROPOSAL", locale), locale);
@@ -881,19 +882,19 @@ describe("回应先前公开发言", () => {
       locale: "zh",
       question: "座位 4，你上次为什么投反对？",
       mention: "座位 4 在这支队伍里。",
-      discussion: "选与当前提议最相关的一条，开头简短回应",
-      mentionOnly: "单纯被点名不用回应",
-      proposal: "把回应融进组队理由",
-      noQuestion: "没有相关问题时，直接解释取舍",
+      discussion: "有人对你提出当前提议相关的问题时，先简短回一句",
+      mentionOnly: "否则直接表明倾向，或问一个会影响投票的问题",
+      proposal: "先解决当前队伍最有分量的公开质疑",
+      noQuestion: "开局证据少时，可以明确说你准备观察什么",
     },
     {
       locale: "en",
       question: "Seat 4, why did you vote against the last team?",
       mention: "Seat 4 is on the team.",
-      discussion: "pick the point most relevant to this proposal and address it briefly up front",
-      mentionOnly: "A bare mention of your seat does not call for a reply",
-      proposal: "address one point as part of your explanation",
-      noQuestion: "If there is no relevant question, explain the trade-off directly",
+      discussion: "If someone asked you a question about this proposal, answer it briefly first",
+      mentionOnly: "Otherwise, say which way you are leaning or ask one question",
+      proposal: "Address the strongest public objection to your lineup",
+      noQuestion: "Early on, when evidence is thin, say what you want to learn from the lineup",
     },
   ] as const;
 
@@ -915,7 +916,7 @@ describe("回应先前公开发言", () => {
     }
   });
 
-  it.each(cases)("$locale 队长说明可接住相关质疑，开局没有发言时直接解释取舍", ({ locale, question, proposal, noQuestion }) => {
+  it.each(cases)("$locale 队长说明可接住相关质疑，开局没有发言时说明想观察什么", ({ locale, question, proposal, noQuestion }) => {
     const copy = PROMPT_COPY[locale];
     const opening = sectionsOf(promptFor(build(TEN), 3, "TEAM_PROPOSAL", locale), locale);
     expect(opening.get(copy.titles.speeches)).toBe(copy.speeches.empty);
@@ -935,6 +936,68 @@ describe("回应先前公开发言", () => {
 // ---------------------------------------------------------------------------
 // 纯函数
 // ---------------------------------------------------------------------------
+
+describe.each(["zh", "en"] as const)("Harness · %s", locale => {
+  const titles = PROMPT_COPY[locale].titles;
+  const phases = {
+    TEAM_PROPOSAL: "TEAM_BUILDING", SPEECH: "PROPOSAL_DISCUSSION", VOTE: "TEAM_VOTE",
+    MISSION_CARD: "MISSION_EXECUTION", ASSASSINATION: "ASSASSINATION",
+  } as const;
+
+  it.each(ALL_KINDS)("%s 仅改变明确关闭的上下文", kind => {
+    const state = build(TEN, {
+      phase: phases[kind], currentLeaderId: kind === "SPEECH" ? 0 : 7, missionIndex: 1,
+      proposedTeam: kind === "TEAM_PROPOSAL" || kind === "ASSASSINATION" ? null : [0, 1, 2, 7],
+      missionHistory: [MISSION_0], proposalHistory: [PROPOSAL_0],
+      speeches: [{ seq: 0, playerId: 0, phase: "TEAM_BUILDING", missionIndex: 0,
+        attempt: 0, content: "public-original" }],
+    }, kind === "SPEECH" ? { speakingOrder: [0, 7], speakerIndex: 1 } : {});
+    const name = "unique-persona-name";
+    const mind = {
+      reasoningStyle: "private-reasoning", speechLengthHabit: "private-length",
+      pressureStyle: "private-pressure", mistakePattern: "private-mistake",
+    };
+    state.players[7]!.name = name;
+    state.players[7]!.persona = { name, traits: ["unique-trait"], speechStyle: "unique-style", mind };
+    const request = makeReq(state, 7, kind, locale);
+    expect(request.legalActions.length).toBeGreaterThan(0);
+    const original = buildPrompt(request);
+    expect(buildPrompt({ ...request, harness: DEFAULT_HARNESS_CONFIG })).toBe(original);
+    const baseline = sectionsOf(original, locale);
+    expect(baseline.has(titles.perspective)).toBe(true);
+    expect(baseline.get(titles.speeches)).toContain("public-original");
+    for (const includePersona of [true, false]) {
+      for (const includePerspective of [true, false]) {
+        const context = { includePersona, includePerspective };
+        const prompt = buildPrompt({ ...request, harness: { context } });
+        const expected = new Map(baseline);
+        if (!includePerspective) expected.delete(titles.perspective);
+        if (!includePersona) {
+          expected.delete(titles.persona);
+          const marker = locale === "zh" ? '「unique-persona-name」' : ', "unique-persona-name"';
+          expected.set(titles.identity, baseline.get(titles.identity)!.replace(marker, ""));
+        }
+        expect([...sectionsOf(prompt, locale)]).toEqual([...expected]);
+        for (const token of [name, "unique-trait", "unique-style", ...Object.values(mind)]) {
+          expect(prompt.includes(token), token).toBe(includePersona);
+        }
+      }
+    }
+    expect(buildPrompt(request)).toBe(original);
+  });
+
+  it("无可用视角时不留下标题或空白，公开发言不按人设名改写", () => {
+    const request = makeReq(build(TEN, {
+      speeches: [{ seq: 0, playerId: 0, phase: "TEAM_BUILDING", missionIndex: 0,
+        attempt: 0, content: "P3?" }],
+    }), 3, "TEAM_PROPOSAL", locale);
+    const original = buildPrompt(request);
+    expect(sectionsOf(original, locale).has(titles.perspective)).toBe(false);
+    expect(buildPrompt({ ...request, harness: { context: { includePerspective: false } } })).toBe(original);
+    const hidden = buildPrompt({ ...request, harness: { context: { includePersona: false } } });
+    expect(sectionsOf(hidden, locale).get(titles.speeches)).toContain("P3?");
+  });
+});
 
 describe("纯函数", () => {
   const state = build(TEN, { phase: "TEAM_BUILDING", currentLeaderId: 3 });
@@ -1015,7 +1078,7 @@ describe("整局", () => {
     }
 
     expect(leaks).toEqual([]);
-    // 顺带确认这一趟确实覆盖到了全部六种决策
+    // 顺带确认这一趟确实覆盖到了全部五种决策
     expect(kindsSeen.size).toBe(ALL_KINDS.length);
     // 长度上界。120 局（6 种人数）实测最长 13001 字符，取 16000 留一点余量。
     // 撞到它说明该考虑截断历史了——但那是届时的决定，不是现在就写进实现的容错

@@ -96,6 +96,42 @@ Use:
 - Production Branch: `main` or your chosen release branch
 - Build Command: `pnpm build`
 
+### Harness releases
+
+Each release commit selects **one Harness version for all new web games** in
+[production.ts](../src/lib/ai/harness/production.ts). The current selection is
+`reflective-experience-v1`. All AI seats use Persona, Perspective, `hybrid` public
+history and `reflective_hybrid` private memory with `social_v1` reflection.
+Authenticated remote games also use and learn from account experience.
+Existing games resume with their saved history, memory and experience settings.
+The selection applies at game creation. The AI endpoint continues to validate
+requests against its schema without enforcing a release ID.
+
+**Local experiments.** Pass the desired configurations and client directly to
+`runGame`. Leave the production selection unchanged. Keep private scripts, credentials
+and results outside the release. The application must build and run without them.
+[vercel.json](../vercel.json) disables automatic Git deployments for `exp/**`.
+Manual deployments are still possible, so use the release branch for production builds.
+
+**Promoting a tested design**
+
+1. Update `PRODUCTION_HARNESS`, its ID and the [expected configuration for every seat](../src/lib/ai/harness/production.test.ts)
+   in the same release commit. Keep Persona and Perspective at the settings supported by saved games.
+2. Check save compatibility before enabling the design. The current release writes
+   v5 for authenticated remote games and v4 for local or Mock games. Both store
+   per-seat history and memory. The preset change adds no migration. Verify the
+   existing [Experience migration and scheduler](#experience) before release.
+   See the [recovery protocol](./game-recovery.md).
+3. Run `npm test -- src/lib/ai/harness/production.test.ts src/store/recovery.test.ts`.
+   In a preview with separate test credentials, start a new game and resume a game
+   saved before the change. Verify that only the new game picks up the new settings.
+4. Check **Settings → Environments → Production → Branch Tracking** and merge the
+   tested commit into the configured production branch (typically `main`).
+
+**Rollback.** Restore the previous selection and its test on a build that can
+read all save versions already issued. Repeat the new-game and recovery checks
+before deploying. Keep v4 and v5 readers even when rolling back to `experience-v1`.
+
 Production environment variables:
 
 ```dotenv
@@ -167,6 +203,14 @@ separate reasoning context stays within the current request for validation retri
 References: [QwenCloud thinking](https://docs.qwencloud.com/developer-guides/text-generation/thinking),
 [Vercel Fluid compute](https://vercel.com/docs/fluid-compute),
 [Vercel duration](https://vercel.com/docs/functions/configuring-functions/duration).
+
+## Experience
+
+1. Apply [the Experience migration](../supabase/migrations/20261225010000_experience.sql) after all earlier migrations. It wraps the existing game RPC. Keep v5 readers in any rollback. Older games continue without learning.
+2. Set a dedicated random server-only `EXPERIENCE_CRON_SECRET`. Optionally set `EXPERIENCE_PRICES_USD` to a JSON object keyed by model ID, with numeric input and output USD per million tokens. Missing provider usage or missing rates mean unknown cost.
+3. Enable pg_cron and pg_net. In [Supabase Vault](https://supabase.com/docs/guides/functions/schedule-functions) set `avalon_base_url` to the HTTPS deployment origin and `avalon_experience_cron_secret` to the same dedicated secret. Run [the scheduler SQL](../supabase/experience-cron.sql) separately. Each minute it checks for platform work or expired temporary material. The internal POST returns 202 and schedules bounded work. Never use a Supabase admin key as the scheduler secret.
+4. Verify unauthorized POST returns 403, inspect cron.job_run_details and check that unfinished platform games are picked up after the browser closes. Monitor unknown calls, failed steps, aged pending tasks and temporary data older than seven days. The cleanup task must remain enabled for BYOK deployments too.
+5. Test both new and resumed games in an isolated preview before enabling the release. To roll back new games, omit experience from the release preset and retain the v5 readers, worker and migration until existing games finish. To pause platform scheduling during an incident, disable the Cron job and the immediate worker together. Explicit retries may incur additional provider charges.
 
 ## Manual Acceptance
 

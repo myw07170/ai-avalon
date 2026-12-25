@@ -1,8 +1,16 @@
 import type { DecisionRecord } from "@/lib/ai/orchestrator";
 import type { AnyView, PlayerId, Team, WinReason } from "@/lib/game";
 import { isPlayablePlayerCount } from "@/lib/game/config";
+import { validReflectionReview, type ReflectionReview } from "./reflection-review";
 
-export const REVIEW_SCHEMA_VERSION = 1;
+export const REVIEW_SCHEMA_VERSION = 2;
+
+/** Only the existing review fields may reach the UI or the review API. */
+export function reviewDecision(record: DecisionRecord): DecisionRecord {
+  const { playerId, kind, phase, missionIndex, action, result, rescued, auto, latencyMs } = record;
+  return { playerId, kind, phase, missionIndex, action, rescued, auto, latencyMs,
+    result: { payload: result.payload, fallback: result.fallback } };
+}
 
 export interface ReviewSummary {
   id: string;
@@ -17,7 +25,8 @@ export interface ReviewSummary {
 }
 
 export interface SavedReviewSnapshot {
-  schemaVersion: typeof REVIEW_SCHEMA_VERSION;
+  schemaVersion: 1 | typeof REVIEW_SCHEMA_VERSION;
+  reflection?: ReflectionReview;
   savedAt: string;
   summary: Omit<ReviewSummary, "id" | "endedAt">;
   view: AnyView;
@@ -28,18 +37,21 @@ export interface SavedReviewSnapshot {
 export function createSavedReviewSnapshot({
   view,
   decisions,
+  reflection,
   avatarSeed,
   savedAt = new Date().toISOString(),
 }: {
   view: AnyView | null;
   decisions: readonly DecisionRecord[];
+  reflection?: ReflectionReview;
   avatarSeed: number;
   savedAt?: string;
 }): SavedReviewSnapshot | null {
   if (!view?.reveal || !isPlayablePlayerCount(view.players.length)) return null;
 
   return {
-    schemaVersion: REVIEW_SCHEMA_VERSION,
+    schemaVersion: reflection?.length ? REVIEW_SCHEMA_VERSION : 1,
+    ...(reflection?.length ? { reflection } : {}),
     savedAt,
     summary: {
       playerCount: view.players.length,
@@ -51,7 +63,7 @@ export function createSavedReviewSnapshot({
       aiCallsUsed: decisions.filter((decision) => !decision.auto).length,
     },
     view,
-    decisions: [...decisions],
+    decisions: decisions.map(reviewDecision),
     avatarSeed,
   };
 }
@@ -60,7 +72,7 @@ export function isSavedReviewSnapshot(value: unknown): value is SavedReviewSnaps
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Partial<SavedReviewSnapshot>;
   return (
-    candidate.schemaVersion === REVIEW_SCHEMA_VERSION &&
+    (candidate.schemaVersion === 1 || candidate.schemaVersion === REVIEW_SCHEMA_VERSION) &&
     typeof candidate.savedAt === "string" &&
     typeof candidate.avatarSeed === "number" &&
     typeof candidate.summary === "object" &&
@@ -70,6 +82,8 @@ export function isSavedReviewSnapshot(value: unknown): value is SavedReviewSnaps
     candidate.view !== null &&
     Array.isArray(candidate.view.players) &&
     candidate.view.players.length === candidate.summary.playerCount &&
-    Array.isArray(candidate.decisions)
+    Array.isArray(candidate.decisions) &&
+    (candidate.reflection === undefined || (candidate.schemaVersion === REVIEW_SCHEMA_VERSION &&
+      validReflectionReview(candidate.reflection, candidate.view, candidate.decisions)))
   );
 }

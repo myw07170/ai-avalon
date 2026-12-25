@@ -1,6 +1,23 @@
 # Agent Harness 架构与使用
 
-Harness 负责组织一次 AI 决策所用的上下文。人设描述玩家通常怎样表达和思考，个人视角提示从该玩家已知的记录中挑出与他相关的事实。[局内私人记忆](./memory.md) 可加入本人近期判断和持续更新的主观认知。关闭这些模块后，玩家依然拥有游戏规则授予的身份知识。
+一个 Harness 版本代表一套完整的 Agent 决策设计。当前各方案共用一次决策流程，主要通过上下文组织、[局内私人记忆](./memory.md)和反思体现差异。人设描述玩家通常怎样表达和思考，个人视角提示从该玩家已知的记录中挑出与他相关的事实。关闭这些模块后，玩家依然拥有游戏规则授予的身份知识。
+
+## 正式产品与研究实验
+
+| 入口 | 在哪里选择 Harness | 选择何时生效 |
+| --- | --- | --- |
+| 正式网页 | [production.ts](../../src/lib/ai/harness/production.ts) 随发布提交固定一个版本，当前为 `baseline-v1` | 所有新局使用该版本。恢复旧局时读取存档中的历史和记忆配置 |
+| 独立调用 | 本地调用方将配置和客户端直接传给 `runGame` | 只作用于本次调用。可以同桌使用不同配置，无需改动正式入口 |
+
+两条路径共用引擎、视图投影、决策编排和合法性校验。实验可以引用产品能力，产品构建和运行不依赖实验脚本、凭据或结果。网页没有 Harness 切换选项。正式选择约束网页建局，`/api/ai` 仍按请求协议校验，未强制所有请求匹配发布版本。发布与回滚见[部署说明](../deploy-vercel-supabase.md#harness-releases)。
+
+### 未来如何分配版本和模型
+
+- **Harness 版本**说明 Agent 如何获取上下文、更新认知和作出决策。确定第二套完整设计后，再在 `versions.ts` 集中定义稳定 ID、设计目标和完整配置。正式入口只引用选中的版本。出现不同推理步骤时再扩展决策流程。
+- **模型配置**决定 Provider、模型、调用参数与推理预算，独立于 Harness。同一个版本可以搭配不同的兼容模型。密钥由调用环境管理。
+- **座位分配**由未来的独立实验驱动完成。发牌后，只有可信驱动根据实际阵营或指定座位生成本局分配表，固定每个 AI 的 Harness 版本与模型。阵营交换时重新建局，保持角色和座位不变。
+
+现有 `harnessByPlayer` 可承载逐座位配置。未来可在 [AiClient](../../src/lib/ai/decision.ts) 外层按 `req.view.selfId` 分发到相应的模型客户端。引擎无需了解实验分组，模型请求只携带本人获准的视图、记忆和决策所需内容。整桌分配表与用于分组的隐藏身份留在驱动层。
 
 ## 一次决策怎样完成
 
@@ -15,9 +32,15 @@ Harness 负责组织一次 AI 决策所用的上下文。人设描述玩家通�
 
 - [config.ts](../../src/lib/ai/harness/config.ts) 定义只读的 `HarnessConfig`、局部覆盖 `HarnessOverrides` 和兼容基线 `DEFAULT_HARNESS_CONFIG`。旧协议和省略字段的独立调用依赖这份基线。
 - [presets.ts](../../src/lib/ai/harness/presets.ts) 定义可复用的 `HISTORY_PRESETS` 和 `MEMORY_PRESETS`。每种预设显式固定上下文开关、策略、窗口和预算。混合记忆预设额外指定座位差异。
-- [production.ts](../../src/lib/ai/harness/production.ts) 是网页新局的唯一选择入口。当前版本 `baseline-v1` 使用 `none`。选择随 Git 提交构建，恢复直接读取原快照。该选择控制正常建局流程，服务端仍按既有请求协议校验。
+- `PRODUCTION_HARNESS` 选定网页新局配置。当前开启人设和个人视角，历史为 `full`，记忆为 `none`。发布选择与兼容基线分别维护。
 
-独立实验从调用方传入 `harness` 与 `harnessByPlayer`。如需与正式版本对照，应显式取同一提交的 `PRODUCTION_HARNESS` 两个配置字段。产品代码不引用私有实验文件。相同种子可以固定开局条件，远端模型输出仍有随机性。
+`resolveGameHarnesses` 检查座位编号并逐座位解析。字段按兼容基线、本局 `harness`、座位 `harnessByPlayer` 的顺序覆盖。解析只需座位数量和编号，每个结果独立冻结。复现正式新局时应明确传入同一提交的 `PRODUCTION_HARNESS.harness` 和 `PRODUCTION_HARNESS.harnessByPlayer`。
+
+**整版对照时要避免跨版本继承。** 例如本局开启了 `social_v1`，座位配置省略 `reflection` 就会继承反思设置。混用版本时，分别从兼容基线解析各版本，将每个座位的完整结果传给 `harnessByPlayer`，省略全局 `harness`。核对每个座位的生效配置与该版本单独运行时一致。
+
+### 局部覆盖示例
+
+以下示例用于验证字段覆盖和座位隔离。完整版本和模型的对照方式见[研究路线](./roadmap.md#实验设想)。
 
 ```ts
 import type { HarnessOverrides } from "@/lib/ai/harness/config";
@@ -56,8 +79,6 @@ it("只关闭座位 3 的人设", async () => {
 ```
 
 内部 `PlayerId` 从 0 开始。可在 [orchestrator.test.ts](../../src/lib/ai/orchestrator.test.ts) 的「Harness 与对局边界」测试中调整参数，用 `npm test -- src/lib/ai/orchestrator.test.ts` 验证。要让所有 AI 关闭个人视角提示，把 `harness` 换成 `noPerspective` 并省略 `harnessByPlayer`。保留座位覆盖时，座位 3 将同时关闭两项。Remote 使用相同接口，实际模型调用可能计费。
-
-`resolveHarnessConfig` 校验并补齐字段，`resolveGameHarnesses` 检查覆盖表中的座位编号，逐座位调用 `resolvePlayerHarnessConfig`。优先级从低到高为产品默认值、本局覆盖、座位覆盖。解析只需座位数量和编号，不读取角色或其他玩家的心证。每个结果独立冻结，开局后修改输入不会影响本局。
 
 ## 两个开关的边界
 

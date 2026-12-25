@@ -98,19 +98,34 @@ Use:
 
 ### Harness releases
 
-Check **Settings → Environments → Production → Branch Tracking** before merging.
-Use `main` for production and preview feature branches with separate test credentials.
-The repository disables automatic Git deployments for `exp/**` in `vercel.json`.
-Keep private experiments local. This rule does not prevent manual deployments.
+Each release commit selects **one Harness version for all new web games** in
+[production.ts](../src/lib/ai/harness/production.ts). The current selection is
+`baseline-v1`. Existing games resume with their saved history and memory settings.
+The selection applies at game creation. The AI endpoint continues to validate
+requests against its schema without enforcing a release ID.
 
-The [new-game preset](../src/lib/ai/harness/production.ts) belongs to the release commit.
-Change its ID and preset together with the [release test](../src/lib/ai/harness/production.test.ts).
-Verify both a new game and recovery of an existing game. To revert a preset, restore
-the earlier selection on a build that can read current saves. Older clients that only
-understand version 1 cannot reopen version 2 saves. The default release still writes
-version 2. Any non-default per-seat history setting requires version 3. Deploy a reader
-that supports version 3 before enabling such a preset and retain that support on rollback.
-The storage key and JSONB container are unchanged. See [history settings](./harness/history.md).
+**Local experiments.** Pass the desired configurations and client directly to
+`runGame`. Leave the production selection unchanged. Keep private scripts, credentials
+and results outside the release. The application must build and run without them.
+[vercel.json](../vercel.json) disables automatic Git deployments for `exp/**`.
+Manual deployments are still possible, so use the release branch for production builds.
+
+**Promoting a tested design**
+
+1. Update `PRODUCTION_HARNESS`, its ID and the [expected configuration for every seat](../src/lib/ai/harness/production.test.ts)
+   in the same release commit. Keep Persona and Perspective at the settings supported by saved games.
+2. Check save compatibility before enabling the design. The current release writes
+   v2. Non-default history requires v3 unless a seat uses `social_v1`, which requires
+   v4 and can also store history. See the [recovery protocol](./game-recovery.md).
+3. Run `npm test -- src/lib/ai/harness/production.test.ts src/store/recovery.test.ts`.
+   In a preview with separate test credentials, start a new game and resume a game
+   saved before the change. Verify that only the new game picks up the new settings.
+4. Check **Settings → Environments → Production → Branch Tracking** and merge the
+   tested commit into the configured production branch (typically `main`).
+
+**Rollback.** Restore the previous selection and its test on a build that can
+read all save versions already issued. Repeat the new-game and recovery checks
+before deploying. Reverting to a build that only reads v1 would strand v2 saves.
 
 Production environment variables:
 

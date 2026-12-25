@@ -28,7 +28,7 @@ function fullText(view: PlayerView, copy: PromptCopy) {
 export function buildHistoryContext(view: PlayerView, config: HistoryConfig, copy: PromptCopy) {
   const { verbatim, toCompress } = selectSpeeches(view.speeches, config);
   if (config.strategy === "full") {
-    return { text: fullText(view, copy), verbatim, compressedCount: 0, budgetTruncated: false, mentionedBy: undefined };
+    return { text: fullText(view, copy), verbatim, visible: verbatim, compressedCount: 0, budgetTruncated: false, mentionedBy: undefined };
   }
 
   const c = copy.compactHistory;
@@ -63,7 +63,10 @@ export function buildHistoryContext(view: PlayerView, config: HistoryConfig, cop
     sections.push([copy.header(c.recent), ...lines].join("\n"));
   }
   return {
-    text: sections.join("\n\n"), verbatim, compressedCount: kept.length, budgetTruncated,
+    text: sections.join("\n\n"), verbatim,
+    visible: [...kept.map(({ speech: { seq, playerId, missionIndex, attempt } }) =>
+      ({ seq, playerId, missionIndex, attempt })), ...verbatim],
+    compressedCount: kept.length, budgetTruncated,
     mentionedBy: [...speakers].sort((a, b) => a - b),
   };
 }

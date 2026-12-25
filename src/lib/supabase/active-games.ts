@@ -2,6 +2,7 @@ import { z } from "zod";
 import { consumeWatchaCredit, readWatchaConfig, WatchaError } from "@/lib/credits/watcha";
 import { parseActiveGameSnapshot, summarizeActiveGame, type ActiveGameEnvelope } from "@/lib/active-game/snapshot";
 import { createSavedReviewSnapshot } from "@/lib/reviews";
+import { projectReflection } from "@/lib/reflection-review";
 import { toPlayerView, toSpectatorView } from "@/lib/game";
 import { createSupabaseAdminClient } from "./route";
 import { readMaxAiCallsPerGame } from "./quota";
@@ -116,7 +117,9 @@ export async function finishActiveGame(userId: string, raw: unknown) {
   if (!envelope) throw new ActiveGameError("GAME_GONE", 404);
   const snapshot = parseActiveGameSnapshot(envelope.snapshot);
   const state = snapshot.checkpoint.state;
-  const review = createSavedReviewSnapshot({ view: snapshot.humanSeat === null ? toSpectatorView(state) : toPlayerView(state, snapshot.humanSeat), decisions: snapshot.decisions, avatarSeed: snapshot.avatarSeed });
+  const view = snapshot.humanSeat === null ? toSpectatorView(state) : toPlayerView(state, snapshot.humanSeat);
+  const review = createSavedReviewSnapshot({ view, decisions: snapshot.decisions, avatarSeed: snapshot.avatarSeed,
+    reflection: projectReflection(view, snapshot.decisions, snapshot.checkpoint.memory) });
   if (!review) throw new ActiveGameError("INVALID_SAVE", 400);
   return activeGameCommand(userId, "finish", { ...handle, review });
 }

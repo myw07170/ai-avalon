@@ -9,6 +9,7 @@ import {
   viewAtom,
   restartGameAtom,
   reviewDecisionsAtom,
+  reviewReflectionAtom,
   seatAvatarSeedAtom,
 } from "@/store/game";
 import { useMessages } from "@/i18n/useMessages";
@@ -17,6 +18,8 @@ import { cn } from "@/lib/utils";
 import type { AnyView } from "@/lib/game";
 import type { DecisionRecord } from "@/lib/ai/orchestrator";
 import { SeatRing } from "@/components/table/SeatRing";
+import { ReflectionPanel } from "./ReflectionPanel";
+import type { ReflectionReview } from "@/lib/reflection-review";
 import { SeatAvatar } from "@/components/table/SeatAvatar";
 import { RoleArtwork } from "@/components/table/RoleArtwork";
 import { describeReviewRounds, type ReviewRoundPanel } from "./review-round-model";
@@ -36,6 +39,7 @@ export function GameOverPanel() {
   const view = useAtomValue(viewAtom);
   const avatarSeed = useAtomValue(seatAvatarSeedAtom);
   const decisions = useAtomValue(reviewDecisionsAtom);
+  const reflection = useAtomValue(reviewReflectionAtom);
   const error = useAtomValue(errorAtom);
   const reset = useSetAtom(restartGameAtom);
   const msg = useMessages();
@@ -44,6 +48,7 @@ export function GameOverPanel() {
     <GameOverReview
       view={view}
       decisions={decisions}
+      reflection={reflection}
       avatarSeed={avatarSeed}
       footer={
         <>
@@ -68,11 +73,13 @@ export function GameOverPanel() {
 export function GameOverReview({
   view,
   decisions,
+  reflection,
   avatarSeed,
   footer,
 }: {
   view: AnyView | null;
   decisions: readonly DecisionRecord[];
+  reflection?: ReflectionReview;
   avatarSeed: number;
   footer?: React.ReactNode;
 }) {
@@ -87,7 +94,9 @@ export function GameOverReview({
     // 对局中的 GameShell 仍是 max-w-3xl，那边是圆桌和表单，不需要这个宽度
     <main className="mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col items-center gap-5 px-4 py-6 sm:px-8 sm:py-8">
       {brief && view ? (
-        <Result brief={brief} view={view} avatarSeed={avatarSeed} />
+        <Result brief={brief} view={view} avatarSeed={avatarSeed}
+          reflection={view.reveal && reflection?.length ?
+            <ReflectionPanel view={view} decisions={decisions} events={reflection} /> : null} />
       ) : (
         <NoReveal />
       )}
@@ -112,7 +121,9 @@ function NoReveal() {
   );
 }
 
-function Result({ brief, view, avatarSeed }: { brief: GameOverBrief; view: AnyView; avatarSeed: number }) {
+function Result({ brief, view, avatarSeed, reflection }: {
+  brief: GameOverBrief; view: AnyView; avatarSeed: number; reflection: React.ReactNode;
+}) {
   const msg = useMessages();
   const rounds = useMemo(() => describeReviewRounds(brief, msg), [brief, msg]);
   const [selected, setSelected] = useState<number | null>(null);
@@ -168,6 +179,7 @@ function Result({ brief, view, avatarSeed }: { brief: GameOverBrief; view: AnyVi
           </div>
         </div>
         <div className="ui-panel min-w-0 p-5"><VoteMatrix matrix={brief.voteMatrix} /></div>
+        {reflection}
         {brief.timing && <details className="ui-panel p-5"><summary className="min-h-11 cursor-pointer text-sm font-medium">{msg.ui.advancedStats}</summary><div className="mt-3"><Timing timing={brief.timing} /></div></details>}
       </>}
     </div>

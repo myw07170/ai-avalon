@@ -11,6 +11,10 @@
 | `MEMORY_PRESETS.structured` | 无 | 有 | 是 |
 | `MEMORY_PRESETS.hybrid` | 有 | 有 | 是 |
 | `MEMORY_PRESETS.mixed` | 按座位 | 按座位 | 按座位 |
+| `MEMORY_PRESETS.reflective_structured` | 无 | 有，含社会推理 | 是 |
+| `MEMORY_PRESETS.reflective_hybrid` | 有 | 有，含社会推理 | 是 |
+
+两套反思预设开启 `memory.reflection: "social_v1"`。详见[双向判断、发言预测及终局复盘](./social-reasoning.md)。下文的原始认知协议与预算顺序适用于未启用反思的策略。
 
 兼容基线下，四个单策略分别等价于以下独立调用参数。
 
@@ -123,7 +127,7 @@ const mixed = {
 
 版本 2 存档将逐座位配置、已提交记录总数和稀疏增量保存在 checkpoint.memory。增量索引指向同份快照的 decisions。恢复运行需同时传入 `checkpoint` 和 `committedDecisions: snapshot.decisions`。版本 1 永远沿用 none。真人提前刺杀会同时截去界面尚未播放的决策与对应增量。
 
-只在驱动层持有完整存档。存档继续沿用浏览器本机或账号云端私有恢复通道。浏览器持有游戏状态，具备本机调试权限的人仍可查看本机数据。观战、复盘和公开摘要不提供认知增量，生产日志不打印记忆。放弃或结束后不跨局继承。
+只在驱动层持有完整存档。存档继续沿用浏览器本机或账号云端私有恢复通道。浏览器持有游戏状态，具备本机调试权限的人仍可查看本机数据。观战、复盘和公开摘要不提供原始增量。仅在终局揭晓后，反思座位的判断变化、预测及反馈可进入复盘。生产日志不打印记忆，放弃或结束后不跨局继承。
 
 实验读取 `hooks.onMemoryTrace` 或 `onCheckpoint` 的已提交记录。availableMemoryEntries 和 injectedMemoryEntries 统计窗口过滤前后的近期心证数量。memoryContextChars 按 Unicode 码点计入区块标题、数据和区块间空行，不含固定说明、增量协议与模型输出。memoryTruncated 包含窗口淘汰和预算裁剪。增量状态有 not_applicable、missing、invalid、unchanged、updated、discarded，pending 仅供提交前使用。校验失败另有独立布尔标记。
 

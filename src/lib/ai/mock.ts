@@ -16,6 +16,7 @@
 import type { AiClient, AiDecisionRequest, AiDecisionResult } from "./decision";
 import { pick, shuffle } from "../game/rng";
 import { resolveHarnessConfig, usesBeliefs } from "./harness/config";
+import { isSpeech, type MemoryUpdate } from "./harness/belief";
 import { PROMPT_COPY } from "./prompt-copy";
 import {
   EngineError,
@@ -189,12 +190,25 @@ export function createMockAiClient(rng: RngFn): AiClient {
       // 否则 orchestrator 在 mock 下调通了，换真实 client 又会炸
       const payload = AI_SCHEMAS[req.kind].parse(buildPayload(req, rng));
       // Reuse the sampled suspicions and reasoning without advancing the game RNG.
-      const memoryUpdate = usesBeliefs(req.harness?.memory?.strategy ?? "none") ? {
+      const memoryUpdate: MemoryUpdate | undefined = usesBeliefs(req.harness?.memory?.strategy ?? "none") ? {
         roleNotes: [`[mock] ${req.kind} ${payload.reasoning}`.slice(0, 100)],
         ...("suspicions" in payload && payload.suspicions?.length ? {
           playerBeliefs: payload.suspicions.map(s => ({ playerId: s.playerId, evilProbability: s.score })),
         } : {}),
       } : undefined;
+      if (memoryUpdate && req.harness?.memory?.reflection === "social_v1") {
+        const target = (req.view.selfId + 1) % req.view.players.length;
+        const trust = (req.view.missionHistory.length + 1) / 6;
+        const patch = { playerId: target, trust, perceivedBy: { evilProbability: 0.5 },
+          evidence: ["[mock] " + req.kind] };
+        const players = memoryUpdate.playerBeliefs ?? [];
+        const existing = players.find(p => p.playerId === target);
+        if (existing) Object.assign(existing, patch);
+        else memoryUpdate.playerBeliefs = [...players, patch];
+        if (isSpeech(req.kind)) memoryUpdate.speechPrediction = {
+          playerId: target, approve: true, suspicion: "same", reason: "[mock]",
+        };
+      }
       return {
         payload,
         ...(memoryUpdate ? { memoryUpdate } : {}),

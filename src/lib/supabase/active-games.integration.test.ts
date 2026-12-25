@@ -8,6 +8,7 @@ import { createMockAiClient } from "../ai/mock";
 import { newHistoryCheckpoint, resolveGameHarnesses } from "../ai/harness/config";
 import { MEMORY_PRESETS } from "../ai/harness/presets";
 import { newMemoryCheckpoint } from "../ai/harness/memory";
+import { isSavedReviewSnapshot } from "../reviews";
 import { createRng } from "../game";
 
 const mocked = vi.hoisted(() => ({ user: "", rpc: vi.fn(), synthesize: vi.fn() }));
@@ -449,13 +450,14 @@ describe("active game SQL and authenticated routes", () => {
     const invalid = { ...first.snapshot, schemaVersion: 99 };
     expect((await PUT(request("PUT", { handle: first.handle, snapshot: invalid }))).status).toBe(400);
   });
-  it.each([2, 3] as const)("round trips v%i mixed strategies and pending deltas through JSONB and authenticated takeover", async version => {
+  it.each([2, 3, 4] as const)("round trips v%i mixed strategies and pending deltas through JSONB and authenticated takeover", async version => {
     const snapshot = savedGame();
     const { harness, harnessByPlayer } = MEMORY_PRESETS.mixed;
     snapshot.schemaVersion = version;
     if (version === 3) snapshot.checkpoint.history = newHistoryCheckpoint(resolveGameHarnesses(5,
       { context: { history: { strategy: "hybrid" } } }, { 1: { context: { history: { strategy: "full" } } } }));
-    snapshot.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5, harness, harnessByPlayer));
+    snapshot.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5, harness, version === 4 ?
+      { ...harnessByPlayer, 3: MEMORY_PRESETS.reflective_hybrid.harness } : harnessByPlayer));
     const first = (await startActiveGame(user, { snapshot, writerId: crypto.randomUUID() }))!;
     const rng = createRng(snapshot.rngState);
     const controller = new AbortController();
@@ -491,6 +493,31 @@ describe("active game SQL and authenticated routes", () => {
     await expect(command("save", { ...first.handle, revision: 1, snapshot: first.snapshot })).rejects.toThrow("GAME_GONE");
     await expect(startActiveGame(user, { snapshot: first.snapshot, writerId: first.handle.writerId })).rejects.toMatchObject({ code: "GAME_GONE" });
   });
+  it("projects a v4 checkpoint to a private v2 review during cloud completion", async () => {
+    const snapshot = savedGame(42);
+    snapshot.schemaVersion = 4;
+    snapshot.checkpoint.memory = newMemoryCheckpoint(resolveGameHarnesses(5, MEMORY_PRESETS.reflective_structured.harness));
+    const first = (await startActiveGame(user, { snapshot: { ...snapshot, aiMode: "remote" }, writerId: crypto.randomUUID() }))!;
+    const rng = createRng(snapshot.rngState);
+    const decisions: DecisionRecord[] = [];
+    let final: ActiveGameSnapshot | undefined;
+    await runGame({ state: snapshot.checkpoint.state, checkpoint: snapshot.checkpoint, rng, client: createMockAiClient(rng),
+      hooks: { onCheckpoint(checkpoint, record) {
+        if (record) decisions.push(record);
+        if (checkpoint.state.phase === "GAME_OVER") final = { ...first.snapshot, checkpoint, decisions, rngState: rng.getState() };
+      } },
+    });
+    const handle = { ...first.handle, revision: 1 };
+    expect((await PUT(request("PUT", { handle, snapshot: final }))).status).toBe(200);
+    expect((await finishRoute(request("POST", handle))).status).toBe(200);
+    const row = await db.query<{ review_snapshot: unknown }>("select review_snapshot from public.game_sessions where id=$1",
+      [first.snapshot.gameSessionId]);
+    const review = row.rows[0]!.review_snapshot;
+    expect(isSavedReviewSnapshot(review)).toBe(true);
+    expect(review).toMatchObject({ schemaVersion: 2, reflection: expect.any(Array) });
+    expect(JSON.stringify(review)).not.toMatch(/memoryUpdate|roleNotes|memoryTrace|currentStrategy/);
+  });
+
   it("finishes and removes the slot atomically; lost completion responses can be retried", async () => {
     const snapshot: ActiveGameSnapshot = { ...savedGame(), aiMode: "remote" };
     const first = (await startActiveGame(user, { snapshot, writerId: crypto.randomUUID() }))!;

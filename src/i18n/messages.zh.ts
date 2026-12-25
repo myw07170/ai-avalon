@@ -63,6 +63,18 @@ const SKIP_LABEL = "不说了";
 const SILENT = "（没有开口）";
 
 export const zh = {
+  reflection: {
+    afterMission: (n: number) => `第 ${n} 轮任务结算后`, maintained: "沿用上一判断",
+    title: "AI 认知演变", observer: "观察视角", guess: "当时的判断", actual: "真实身份",
+    hint: "按行动时间回看这位 AI 的判断。角色概率与他人看法均为当时的推测，破折号表示没有记录。",
+    lead: "梅林首选", beforeStrike: "刺杀前", trust: "判断可信度", evil: "是坏人的可能性",
+    suspects: "他怀疑我是坏人", impression: "他猜我的身份", confidence: "把握程度",
+    evidence: "判断依据", counter: "反向证据", perspective: "我猜他怎么看我",
+    full: "查看当时全部判断", removed: "撤回判断", forecast: "发言预测", response: "回应解读",
+    expected: "预计投票", observed: "公开投票", approve: "赞成", reject: "反对",
+    hit: "命中", miss: "未命中", unknown: "证据不足", supported: "支持预测", contradicted: "与预测相反",
+    suspicion: "对我的怀疑", up: "增加", down: "减少", same: "不变", statement: "当时发言",
+  },
   recovery: {
     title: "未结束的对局", checking: "正在检查对局存档…", working: "正在保存或恢复对局…",
     resume: "继续对局", takeover: "接管对局", abandon: "放弃对局", saveExit: "保存并退出", retry: "重试", retryFinish: "重试保存复盘",

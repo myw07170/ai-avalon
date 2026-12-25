@@ -36,6 +36,7 @@ function createPromptCopy(c: LocaleContent) {
 
   return {
     titles: c.titles,
+    reflection: c.reflection,
     memory: {
       ...c.memory,
       update: (roles: string[]) => fill(c.memory.update, { roles: roles.join(", ") }),

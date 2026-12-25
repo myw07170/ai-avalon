@@ -26,7 +26,15 @@ function seat(memory: Partial<MemoryConfig>) {
 
 const hybrid = preset("hybrid");
 
+function reflective(strategy: "structured" | "hybrid") {
+  return Object.freeze({ harness: resolveHarnessConfig({ memory: {
+    strategy, reflection: "social_v1", maxBeliefChars: 3000, maxMemoryChars: 4500,
+  } }, preset(strategy).harness) });
+}
+
 export const MEMORY_PRESETS = Object.freeze({
+  reflective_structured: reflective("structured"),
+  reflective_hybrid: reflective("hybrid"),
   none: preset("none"),
   sliding_window: preset("sliding_window"),
   structured: preset("structured"),

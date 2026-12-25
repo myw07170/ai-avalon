@@ -47,6 +47,7 @@ import { createRemoteAiClient } from "@/lib/ai/remote";
 import type { UserLlmConfig } from "@/lib/ai/user-config";
 import { PREVIEW_AVATAR_SEED } from "@/lib/seat-avatar";
 import { createSavedReviewSnapshot, reviewDecision } from "@/lib/reviews";
+import { projectReflection } from "@/lib/reflection-review";
 import { GAME_REVIEWS_CHANGED_EVENT } from "@/lib/credits/events";
 import { GAME_CREDITS_CHANGED_EVENT } from "@/lib/credits/events";
 import { ActiveGamePersistence, SaveError } from "@/lib/active-game/client";
@@ -99,7 +100,8 @@ function snapshotOf(get: Getter): ActiveGameSnapshot {
   });
   const checkpoint = get(checkpointAtom) ?? { state, batch: null };
   return {
-    schemaVersion: checkpoint.history ? 3 : checkpoint.memory ? 2 : 1,
+    schemaVersion: checkpoint.memory?.configs.some(c => c.reflection === "social_v1") ? 4 :
+      checkpoint.history ? 3 : checkpoint.memory ? 2 : 1,
     gameId: get(activeGameIdAtom)!, gameSessionId: get(gameSessionIdAtom), savedAt: new Date().toISOString(),
     checkpoint: { ...checkpoint, batch: checkpoint.batch ? {
       ...checkpoint.batch, turns: checkpoint.batch.turns.map(turn => turn ? { ...turn, record: turn.record ? compact(turn.record) : null } : null),
@@ -470,6 +472,12 @@ export const teamConstraintAtom = atom<TeamConstraint | null>((get) => {
 });
 
 /** 只在引擎通过 view.reveal 公开终局信息后提供 AI 心证。 */
+export const reviewReflectionAtom = atom(get => {
+  const view = get(viewAtom);
+  if (!view?.reveal) return undefined;
+  return projectReflection(view, get(decisionsAtom), get(checkpointAtom)?.memory);
+});
+
 export const reviewDecisionsAtom = atom<readonly DecisionRecord[]>((get) => {
   if (get(viewAtom)?.reveal == null) return EMPTY_DECISIONS;
   return get(decisionsAtom).map(reviewDecision);
@@ -1165,6 +1173,7 @@ async function saveFinishedReview(get: Getter, set: Setter): Promise<void> {
   const snapshot = createSavedReviewSnapshot({
     view: get(viewAtom),
     decisions: get(reviewDecisionsAtom),
+    reflection: get(reviewReflectionAtom),
     avatarSeed: get(seatAvatarSeedAtom),
   });
   if (!snapshot) return;

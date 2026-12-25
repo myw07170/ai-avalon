@@ -46,7 +46,8 @@ import { validateMemoryUpdate, type MemoryUpdate } from "./harness/belief";
 import { checkMemoryLog, newMemoryCheckpoint, restoreMemory, type MemoryCheckpoint, type MemoryTrace } from "./harness/memory";
 import { PROMPT_COPY } from "./prompt-copy";
 import type { buildMemoryContext } from "./harness/memory-context";
-import { historyTrace, type HistoryTrace } from "./harness/history";
+import { buildHistoryContext, historyTrace, type HistoryTrace } from "./harness/history";
+import { canReview } from "./harness/reflection";
 import { selectSpeeches } from "./harness/history-selection";
 import { createMockAiClient } from "./mock";
 import { limitAiSpeech } from "./public-speech";
@@ -262,7 +263,7 @@ async function takeTurn(
   playerId: PlayerId,
   options: RunGameOptions,
   harness?: HarnessConfig,
-  readMemory?: (verbatim?: Readonly<PlayerView["speeches"]>) => ReturnType<typeof buildMemoryContext>,
+  readMemory?: (view: PlayerView, verbatim?: Readonly<PlayerView["speeches"]>) => ReturnType<typeof buildMemoryContext>,
 ): Promise<Turn> {
   const legalActions = getLegalActions(state, playerId);
   const first = legalActions[0];
@@ -304,7 +305,7 @@ async function takeTurn(
   }
 
   const history = (harness ?? DEFAULT_HARNESS_CONFIG).context.history;
-  const personal = readMemory?.(harness && usesRecent(harness.memory.strategy) && history.strategy !== "full"
+  const personal = readMemory?.(view, harness && usesRecent(harness.memory.strategy) && history.strategy !== "full"
     ? selectSpeeches(view.speeches, history).verbatim : undefined);
   const request: AiDecisionRequest<AiDecisionKind> = {
     kind,
@@ -335,7 +336,12 @@ async function takeTurn(
   const structured = usesBeliefs(harness?.memory.strategy ?? "none");
   const discarded = result.fallback || rescued;
   const pendingUpdate = structured && !discarded && !memoryUpdateValidationFailed && memoryUpdate !== undefined
-    ? validateMemoryUpdate(memoryUpdate, view) : undefined;
+    ? validateMemoryUpdate(memoryUpdate, view, false, harness?.memory.reflection === "social_v1", kind) : undefined;
+  if (pendingUpdate?.predictionFeedback) {
+    const prior = personal?.memory?.reflection?.prior;
+    const visible = buildHistoryContext(view, history, PROMPT_COPY[request.locale]).visible;
+    if (!prior || !canReview(prior, view, visible)) delete pendingUpdate.predictionFeedback;
+  }
   const invalid = !!memoryUpdateValidationFailed || (memoryUpdate !== undefined && !pendingUpdate && !discarded);
   const memoryTrace: MemoryTrace | undefined = personal && {
     ...personal.metrics,
@@ -520,7 +526,7 @@ export async function runGame(options: RunGameOptions): Promise<GameState> {
         const turnRng = currentBatch.seeds ? createRng(currentBatch.seeds[index]!) : rng;
         const turn = await takeTurn(currentBatch.base, playerId, {
           ...options, rng: turnRng, client: options.clientForTurn?.(turnRng) ?? options.client,
-        }, harnesses?.[playerId], memory && (verbatim => memory.read(playerId, PROMPT_COPY[locale], verbatim)));
+        }, harnesses?.[playerId], memory && ((view, verbatim) => memory.read(playerId, view, PROMPT_COPY[locale], verbatim)));
         if (!accepting || signal?.aborted) trace(turn.record, true);
         signal?.throwIfAborted();
         if (!accepting) return;
@@ -538,6 +544,7 @@ export async function runGame(options: RunGameOptions): Promise<GameState> {
         if (record) await hooks?.onDecision?.(record);
         signal?.throwIfAborted();
         state = reduce(state, action, rng);
+        if (action !== turn.action && turn.pendingUpdate) delete turn.pendingUpdate.speechPrediction;
         if (record) memory?.commit(record, turn.pendingUpdate);
         delete turn.pendingUpdate;
         currentBatch.cursor += 1;

@@ -6,6 +6,7 @@ import type { DecisionRecord } from "../orchestrator";
 import type { PromptCopy } from "../prompt-copy";
 import { chars, validateMemoryUpdate, type BeliefState } from "./belief";
 import { usesBeliefs, usesRecent, type MemoryConfig } from "./config";
+import { reflectionContextSchema, type ReflectionRead } from "./reflection";
 
 // Only preselected, single-line JSON data crosses HTTP. Headers and instructions stay in the copy catalog.
 const displaySeat = z.int().positive().max(MAX_PLAYERS);
@@ -30,6 +31,7 @@ function validLine(value: string, validate: (parsed: unknown) => boolean) {
 const jsonLine = z.string().min(1).max(32000);
 export const memoryContextSchema = z.strictObject({
   selfId: z.int().nonnegative(),
+  reflection: reflectionContextSchema.optional(),
   recent: z.array(jsonLine.refine(s => validLine(s, data => recentLine.safeParse(data).success))).min(1).max(100).optional(),
   belief: jsonLine.optional(),
 });
@@ -54,10 +56,10 @@ export function maskPastSpeech(data: MemoryContext, verbatim: readonly Speech[])
   return { ...data, recent };
 }
 
-export function validBeliefLine(line: string, view: PlayerView) {
+export function validBeliefLine(line: string, view: PlayerView, social = false) {
   return validLine(line, data => {
-    const update = validateMemoryUpdate(data, view, true);
-    return !!update && Object.values(update).some(v => Array.isArray(v) ? v.length > 0 : !!v) &&
+    const update = validateMemoryUpdate(data, view, true, social);
+    return !!update && !update.predictionFeedback && Object.values(update).some(v => Array.isArray(v) ? v.length > 0 : !!v) &&
       !update.playerBeliefs?.some(p => "remove" in p);
   });
 }
@@ -91,17 +93,22 @@ export function recentEntry(record: DecisionRecord, count: number) {
 
 function blocks(data: MemoryContext, copy: PromptCopy) {
   const recent = data.recent ? copy.header(copy.memory.recent) + "\n" + data.recent.join("\n") : "";
-  const belief = data.belief ? copy.header(copy.memory.belief) + "\n" + data.belief : "";
+  const prior = data.reflection?.prior;
+  const belief = [
+    prior ? copy.header(copy.reflection.prior) + "\n" + JSON.stringify(prior) : "",
+    data.belief ? copy.header(copy.memory.belief) + "\n" + data.belief : "",
+  ].filter(Boolean).join("\n\n");
   return { recent, belief, body: [recent, belief].filter(Boolean).join("\n\n") };
 }
 
 export function renderMemory(data: MemoryContext, config: MemoryConfig, selfId: PlayerId, copy: PromptCopy) {
   const { recent, belief, body } = blocks(data, copy);
-  if (!body || selfId !== data.selfId ||
+  if ((!body && !data.reflection) || selfId !== data.selfId ||
+    (data.reflection && config.reflection !== "social_v1") ||
     (recent && (!usesRecent(config.strategy) || data.recent!.length > config.windowSize || chars(recent) > config.maxRecentChars)) ||
     (belief && (!usesBeliefs(config.strategy) || chars(belief) > config.maxBeliefChars)) ||
     chars(body) > config.maxMemoryChars) return null;
-  return copy.memory.guide + "\n\n" + body;
+  return body ? copy.memory.guide + "\n\n" + body : copy.memory.guide;
 }
 
 /** Keep the strategy first, then complete player judgments, questions and notes. */
@@ -123,18 +130,32 @@ function fitBelief(state: BeliefState, limit: number) {
 }
 
 export function buildMemoryContext(selfId: PlayerId, config: MemoryConfig, copy: PromptCopy,
-  entries: readonly string[], state: BeliefState, verbatim?: readonly Speech[]) {
+  entries: readonly string[], state: BeliefState, verbatim?: readonly Speech[],
+  reflection?: ReflectionRead) {
   const data: MemoryContext = { selfId };
   let truncated = false;
   if (usesBeliefs(config.strategy)) {
-    const limit = Math.min(config.maxBeliefChars, config.maxMemoryChars) - chars(copy.header(copy.memory.belief)) - 1;
-    const fitted = fitBelief(state, limit);
+    const budget = Math.min(config.maxBeliefChars, config.maxMemoryChars);
+    if (reflection) {
+      data.reflection = reflection.context;
+      if (chars(blocks(data, copy).belief) > budget) {
+        delete data.reflection.prior;
+        truncated = true;
+      }
+      const rank = (id: number) => {
+        const index = reflection.priority.indexOf(id);
+        return index === -1 ? Infinity : index;
+      };
+      state = { ...state, playerBeliefs: [...state.playerBeliefs].sort((a, b) => rank(a.playerId) - rank(b.playerId)) };
+    }
+    const reserved = data.reflection?.prior ? chars(blocks(data, copy).belief) + 2 : 0;
+    const fitted = fitBelief(state, budget - reserved - chars(copy.header(copy.memory.belief)) - 1);
     if (fitted.body) data.belief = fitted.body;
-    truncated = fitted.truncated;
+    truncated ||= fitted.truncated;
   }
   const available = usesRecent(config.strategy) ? entries.length : 0;
   if (available) {
-    const reserved = data.belief ? chars(blocks(data, copy).belief) + 2 : 0;
+    const reserved = data.belief || data.reflection?.prior ? chars(blocks(data, copy).belief) + 2 : 0;
     let remaining = Math.min(config.maxRecentChars, config.maxMemoryChars - reserved) - chars(copy.header(copy.memory.recent));
     const recent: string[] = [];
     for (const line of entries.slice(-config.windowSize).reverse()) {
@@ -149,8 +170,9 @@ export function buildMemoryContext(selfId: PlayerId, config: MemoryConfig, copy:
   const memory = verbatim ? maskPastSpeech(data, verbatim) : data;
   const body = blocks(memory, copy).body;
   return {
-    memory: body ? memory : undefined,
+    memory: body || data.reflection ? memory : undefined,
     metrics: {
+      ...(reflection ? { reflection: reflection.trace } : {}),
       memoryStrategy: config.strategy, memoryWindowSize: config.windowSize,
       availableMemoryEntries: available, injectedMemoryEntries: data.recent?.length ?? 0,
       memoryContextChars: chars(body), memoryTruncated: truncated,

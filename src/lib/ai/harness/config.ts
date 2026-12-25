@@ -3,18 +3,23 @@ import type { PlayerId } from "../../game/types";
 
 export const strategySchema = z.enum(["none", "sliding_window", "structured", "hybrid"]);
 const budget = z.int().min(1).max(16000);
-export const memoryConfigSchema = z.strictObject({
+const memoryFields = z.strictObject({
   strategy: strategySchema,
+  reflection: z.enum(["none", "social_v1"]).optional(),
   windowSize: z.int().min(1).max(100),
   maxRecentChars: budget,
   maxBeliefChars: budget,
   maxMemoryChars: budget,
 });
-export type MemoryConfig = Readonly<z.infer<typeof memoryConfigSchema>>;
+export type MemoryConfig = Readonly<z.infer<typeof memoryFields>>;
 export const usesRecent = (strategy: MemoryConfig["strategy"]) =>
   strategy === "sliding_window" || strategy === "hybrid";
 export const usesBeliefs = (strategy: MemoryConfig["strategy"]) =>
   strategy === "structured" || strategy === "hybrid";
+export const memoryConfigSchema = memoryFields.refine(
+  c => c.reflection !== "social_v1" || usesBeliefs(c.strategy),
+  "Social reflection requires structured or hybrid memory",
+);
 
 export const historyConfigSchema = z.strictObject({
   strategy: z.enum(["full", "sliding_window", "structured", "hybrid"]),
@@ -33,7 +38,7 @@ const contextSchema = z.strictObject({
 
 export const harnessOverridesSchema = z.strictObject({
   context: contextSchema.partial().extend({ history: historyConfigSchema.partial().optional() }).optional(),
-  memory: memoryConfigSchema.partial().optional(),
+  memory: memoryFields.partial().optional(),
 });
 export type HarnessOverrides = z.infer<typeof harnessOverridesSchema>;
 export type HarnessConfig = {
@@ -60,14 +65,17 @@ export function resolveHarnessConfig(
 ): HarnessConfig {
   const { context, memory } = overrides === undefined ? {} : harnessOverridesSchema.parse(overrides);
   const history = context?.history;
+  const reflection = memory?.reflection ?? base.memory.reflection;
   return Object.freeze({
-    memory: Object.freeze({
+    memory: Object.freeze(memoryConfigSchema.parse({
       strategy: memory?.strategy ?? base.memory.strategy,
+      // Omission is the legacy wire representation of "none".
+      ...(reflection === "social_v1" ? { reflection } : {}),
       windowSize: memory?.windowSize ?? base.memory.windowSize,
       maxRecentChars: memory?.maxRecentChars ?? base.memory.maxRecentChars,
       maxBeliefChars: memory?.maxBeliefChars ?? base.memory.maxBeliefChars,
       maxMemoryChars: memory?.maxMemoryChars ?? base.memory.maxMemoryChars,
-    }),
+    })),
     context: Object.freeze({
       includePersona: context?.includePersona ?? base.context.includePersona,
       includePerspective: context?.includePerspective ?? base.context.includePerspective,

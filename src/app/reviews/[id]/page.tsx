@@ -80,6 +80,7 @@ function SavedReview({ id }: { id: string }) {
           key={id}
           view={review.view}
           decisions={review.decisions}
+          reflection={review.reflection}
           avatarSeed={review.avatarSeed}
           footer={<ReviewNavigation />}
         />

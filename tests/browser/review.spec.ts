@@ -14,6 +14,27 @@ test("a stale ten-player review link cannot display the saved game", async ({ pa
 });
 
 for (const locale of ["zh", "en"] as const) {
+  test(`social reflection follows one AI at a time (${locale})`, async ({ page }) => {
+    const review = await reviewFixture(locale, true, false, true);
+    const msg = messagesFor(locale);
+    expect(review.schemaVersion).toBe(2);
+    await page.setViewportSize({ width: locale === "zh" ? 390 : 768, height: 900 });
+    await page.addInitScript(lang => localStorage.setItem("avalon.locale", lang), locale);
+    await page.route("**/api/game-sessions/*/review", route => route.fulfill({ json: { review } }));
+    await page.goto("/reviews/reflection");
+    await expect(page.getByRole("heading", { name: msg.reflection.title })).toBeVisible();
+    const select = page.getByRole("combobox", { name: msg.reflection.observer });
+    await expect(select.locator("option")).toHaveCount(9);
+    const timeline = page.getByRole("list", { name: msg.reflection.guess });
+    const first = await timeline.innerText();
+    await select.selectOption("1");
+    await expect.poll(() => timeline.innerText()).not.toBe(first);
+    await expect(timeline.getByText(msg.reflection.forecast, { exact: false }).first()).toBeVisible();
+    await timeline.locator("summary").first().click();
+    await expect(timeline.locator("details").first()).toHaveAttribute("open", "");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+    await page.screenshot({ path: `test-results/ui/reflection-${locale}.png` });
+  });
   for (const width of [390, 768, 1440]) {
     test.describe(`${locale} review at ${width}px`, () => {
       test.use({ locale: locale === "zh" ? "zh-CN" : "en-US", viewport: { width, height: 950 }, reducedMotion: "reduce" });

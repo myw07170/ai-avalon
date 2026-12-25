@@ -129,6 +129,8 @@ npm.cmd test -- src/lib/ai/harness/history.test.ts --update=none --reporter=verb
 Remove-Item Env:SHOW_HISTORY_EXAMPLE
 ```
 
+启用[社会推理](./social-reasoning.md)的 v4 存档同样支持逐座位历史配置。核对发言反应时，只用保留的原文与摘录对应的序号、玩家和提议来判断目标是否有后续发言，模型依据同一份已渲染的公开历史解读回应。
+
 ## 限制与扩展
 
 关键词规则无法可靠识别反讽、指代或未标注座位的数字，截取可能损失上下文。码点数与模型 Token 数不同，组合字符可能包含多个码点。短发言可能因元数据增加长度。窗口和事实不受摘录预算限制，整份 Prompt 没有硬上限。这组数据只衡量该场景的文本长度，不能推导胜率、推理质量、延迟或实际费用。

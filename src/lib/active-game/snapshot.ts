@@ -61,7 +61,7 @@ const decisionSchema = z.object({
 }).transform((value) => value as DecisionRecord);
 
 export const activeGameSnapshotSchema = z.strictObject({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]), gameId: z.string().uuid(), gameSessionId: z.string().uuid().nullable(),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), gameId: z.string().uuid(), gameSessionId: z.string().uuid().nullable(),
   savedAt: z.string().datetime(),
   checkpoint: z.object({
     state: stateSchema, memory: memoryCheckpointSchema.optional(),
@@ -97,7 +97,9 @@ function validateSnapshot(value: unknown): ActiveGameSnapshot {
   const snapshot = activeGameSnapshotSchema.parse(value);
   const { state, batch, memory, history } = snapshot.checkpoint;
   if ((snapshot.schemaVersion >= 2) !== !!memory) throw new Error("Incompatible memory version");
-  if ((snapshot.schemaVersion === 3) !== !!history || (history && history.configs.length !== state.players.length))
+  const social = memory?.configs.some(c => c.reflection === "social_v1") ?? false;
+  if ((snapshot.schemaVersion === 4) !== social) throw new Error("Incompatible reflection version");
+  if ((!social && (snapshot.schemaVersion === 3) !== !!history) || (history && history.configs.length !== state.players.length))
     throw new Error("Incompatible history version");
   const roles = rolesToCounts(state.config.roles);
   if (memory) checkMemoryLog(memory, snapshot.decisions, state.players.length, roles, snapshot.humanSeat);
@@ -136,12 +138,14 @@ function validateSnapshot(value: unknown): ActiveGameSnapshot {
       if (turn.record && (turn.record.playerId !== batch.seats[index] || JSON.stringify(turn.record.action) !== JSON.stringify(turn.action))) throw new Error("Invalid decision action");
       const id = turn.action.playerId;
       if (memory && turn.record && (id === snapshot.humanSeat ||
+        !!turn.record.memoryTrace?.reflection !== (!turn.record.auto && memory.configs[id]?.reflection === "social_v1") ||
         (!turn.record.auto && turn.record.memoryTrace?.memoryStrategy !== memory.configs[id]?.strategy)))
         throw new Error("Invalid pending owner");
       if (turn.pendingUpdate) {
         if (!memory || index < batch.cursor || !turn.record || !eligible(turn.record) || id === snapshot.humanSeat ||
           !usesBeliefs(memory.configs[id]!.strategy) || turn.record.memoryTrace?.memoryUpdateStatus !== "pending" ||
-          !validTargets(turn.pendingUpdate, { selfId: id, playerCount: state.players.length, roleComposition: roles }))
+          !validTargets(turn.pendingUpdate, { selfId: id, playerCount: state.players.length, roleComposition: roles,
+            social: memory.configs[id]?.reflection === "social_v1", kind: turn.record.kind }))
           throw new Error("Invalid pending memory");
       } else if (turn.record?.memoryTrace?.memoryUpdateStatus === "pending") throw new Error("Missing pending memory");
       if (index < batch.cursor) committed = reduce(committed, turn.action, createRng(snapshot.rngState));

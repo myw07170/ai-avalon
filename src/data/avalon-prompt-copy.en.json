@@ -1,4 +1,40 @@
 {
+  "reflection": {
+    "title": "Private reflection",
+    "guide": "Update beliefs before choosing an action. Role knowledge takes precedence. Ground changes in visible evidence, consider an alternative explanation and reverse earlier judgments when justified. Omit unknowns. Keep conclusions private and never recite forecasts or memory in public.",
+    "first": "First action. Separate known identities from guesses and select players to watch.",
+    "mission": "Review new mission results. Which beliefs did the teams, fail counts and thresholds support or overturn? Re-rank candidates and revise strategy. A success can include a fail card.",
+    "vote": "Votes are public. Whose vote diverged from their statement?",
+    "compareVotes": "Compare newly revealed votes with previous statements.",
+    "stage": {
+      "TEAM_PROPOSAL": "Who belongs on the team and how can you explain it without exposing yourself?",
+      "SPEECH": "Who doubts you or changed position, and how will this statement affect them?",
+      "VOTE": "How did discussion affect your judgment and vote?",
+      "MISSION_CARD": "How do sabotage, others on the team and exposure risk trade off?",
+      "ASSASSINATION": "Across the game, who looked like Merlin before public evidence was available?"
+    },
+    "roles": {
+      "MERLIN": "Who might be Percival and who is testing whether you know too much?",
+      "PERCIVAL": "Which of your two candidates seems more like Merlin and could your protection expose them?",
+      "LOYAL_SERVANT": "Whose judgments held up and what evidence would change your team?",
+      "ASSASSIN": "Who avoided evil early and who might be Percival covering for Merlin?",
+      "MORGANA": "Who could be Percival and might they see you as Merlin?",
+      "MORDRED": "Who could be a Merlin who trusts you, and when would sabotage pay off?",
+      "OBERON": "Who might be an unrecognized ally and who is excluding you?",
+      "MINION": "Who is identifying evil and how can you use trust without exposing allies?"
+    },
+    "hidden": "Who could be the Mordred hidden from you?",
+    "prior": "Your last speech forecast (one-based seats and rounds)",
+    "result": {
+      "pending": "No public vote yet. Do not assume how others voted.",
+      "hit": "Vote forecast matched. This does not prove trust or causation.",
+      "miss": "Vote forecast missed. Reconsider their motives.",
+      "unknown": "Vote forecast cannot be checked. Keep it unknown."
+    },
+    "fields": "memoryUpdate.playerBeliefs also accepts trust (0–1, reliability of advice independent of alignment), counterEvidence (up to two 80-character strings), perceivedBy (guess how this player sees you, patch evilProbability, confidence, roleHypotheses, evidence with the same limits).",
+    "forecast": "Estimate the effect of your public words. Optional memoryUpdate.speechPrediction targets one other player with playerId and reason (80 characters max). Predict at least one of suspicion (their suspicion of you: up/down/same), role (their guess about you), approve (boolean vote on this proposal).",
+    "feedback": "Use only their visible reply after your words to check your last attitude forecast. Optional memoryUpdate.predictionFeedback {outcome: supported/contradicted/unknown, evidence: up to 80 characters}. Revise perceivedBy and strategy. Choose unknown if inconclusive."
+  },
   "memory": {
     "recent": "Your recent private decisions",
     "belief": "Your current beliefs",

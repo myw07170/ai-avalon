@@ -1,9 +1,10 @@
 /** 校验模型输出形状并忽略额外字段。动作的游戏合法性由引擎校验。 */
 import type { AiDecisionRequest } from "./decision";
 import { z } from "zod";
-import { harnessOverridesSchema, resolveHarnessConfig } from "./harness/config";
+import { harnessOverridesSchema, resolveHarnessConfig, usesBeliefs } from "./harness/config";
 import { memoryContextSchema, renderMemory, validBeliefLine } from "./harness/memory-context";
 import { PROMPT_COPY } from "./prompt-copy";
+import { validPrior } from "./harness/reflection";
 import type {
   AiAssassination,
   AiDecisionKind,
@@ -138,7 +139,13 @@ export const aiDecisionRequestSchema = z.object({
   harness: harnessOverridesSchema.optional(),
   memory: memoryContextSchema.optional(),
   userLlmConfig: userLlmConfigSchema.optional(),
-}).refine(req => !req.memory || (
-  (!req.memory.belief || validBeliefLine(req.memory.belief, req.view)) &&
-  !!renderMemory(req.memory, resolveHarnessConfig(req.harness).memory, req.view.selfId, PROMPT_COPY[req.locale])
-), "Invalid private memory context") satisfies z.ZodType<AiDecisionHttpRequest>;
+}).refine(req => {
+  if (req.harness?.memory?.reflection === "social_v1" && !usesBeliefs(req.harness.memory.strategy ?? "none")) return false;
+  if (!req.memory) return true;
+  if (!Array.isArray(req.view.players) || !req.view.roleComposition) return false;
+  const config = resolveHarnessConfig(req.harness).memory;
+  const prior = req.memory.reflection?.prior;
+  return (!prior || validPrior(prior, req.view)) &&
+    (!req.memory.belief || validBeliefLine(req.memory.belief, req.view, config.reflection === "social_v1")) &&
+    !!renderMemory(req.memory, config, req.view.selfId, PROMPT_COPY[req.locale]);
+}, "Invalid private memory context") satisfies z.ZodType<AiDecisionHttpRequest>;

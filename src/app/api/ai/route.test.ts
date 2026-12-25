@@ -260,6 +260,9 @@ describe("Harness 穿过 HTTP 边界", () => {
   });
 
   it.each([null, { context: { includePersona: 0 } }, { prompt: "override" },
+    { memory: { strategy: "none", reflection: "social_v1" } },
+    { memory: { strategy: "sliding_window", reflection: "social_v1" } },
+    { memory: { strategy: "hybrid", reflection: "unknown" } },
     { context: { history: { strategy: "unknown" } } }, { context: { history: { windowSize: 0 } } },
     { context: { history: { maxCompressedChars: 16001 } } }, { context: { history: { unexpected: 1 } } },
     { context: { maxRetries: 99 } }, { harnessByPlayer: {} },
@@ -309,6 +312,28 @@ describe("Harness 穿过 HTTP 边界", () => {
     expect((await post({ ...validBody(), harness: disabled }, headers)).status).toBe(400);
     expect(provider.calls).toBe(0);
     expect((await post({ ...validBody(), harness: {} }, headers)).status).toBe(200);
+  });
+
+  it("isolates social memory and validates the previous prediction against a public speech", async () => {
+    configureEnv();
+    const provider = stubProvider(JSON.stringify({ reasoning: "ok", approve: true,
+      memoryUpdate: { playerBeliefs: [{ playerId: 1, trust: 0.8, perceivedBy: { evilProbability: 0.3 } }] } }));
+    const state = voteState();
+    state.speeches = [{ seq: 0, attempt: 0, missionIndex: 0, playerId: 2,
+      phase: "PROPOSAL_DISCUSSION", content: "ok" }];
+    const body = { ...validBody(), view: toPlayerView(state, 2),
+      harness: { memory: { strategy: "structured", reflection: "social_v1" } } };
+    const prior = { mission: 1, attempt: 1, prediction: { playerId: 1, approve: false, reason: "forecast-test" }, reviewed: false };
+    const reflection = { first: false, afterMission: false, afterVote: false, prior };
+    const memory = { selfId: 2, reflection };
+    expect((await post({ ...body, memory: { ...memory, selfId: 1 } })).status).toBe(400);
+    expect((await post({ ...body, memory, harness: { memory: { strategy: "hybrid" } } })).status).toBe(400);
+    expect((await post({ ...body, memory: { ...memory, reflection: { ...reflection, prior: { ...prior, attempt: 2 } } } })).status).toBe(400);
+    const res = await post({ ...body, memory });
+    expect(provider.calls).toBe(1);
+    expect(String(provider.requests[0]!.body)).toContain("forecast-test");
+    expect(await res.json()).toMatchObject({ payload: { approve: true }, debug: { raw: "", prompt: "" },
+      memoryUpdate: { playerBeliefs: [{ playerId: 0, trust: 0.8, perceivedBy: { evilProbability: 0.3 } }] } });
   });
 
   it("活动对局只接收本人记忆，模型展示编号转回内部编号，调试原文不出站", async () => {

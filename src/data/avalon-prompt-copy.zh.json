@@ -1,4 +1,40 @@
 {
+  "reflection": {
+    "title": "私人反思",
+    "guide": "先依据确定信息修正判断，再选择行动。身份知识优先。改判要有可见依据，考虑另一种解释，并允许推翻旧结论。缺乏证据就留空。只把结论写入私人增量，别把私人记录或预测说出口。",
+    "first": "首次行动，区分已知身份与猜测，选定值得跟踪的玩家。",
+    "mission": "任务结算后重点反思。结合队伍、失败票数和门槛，哪些旧判断被支持或推翻？重排角色候选并调整策略。成功也可能有失败票。",
+    "vote": "表决已揭晓，谁的投票与表态不符？",
+    "compareVotes": "对照新公开的表决与此前表态。",
+    "stage": {
+      "TEAM_PROPOSAL": "谁值得上队，怎样解释能控制身份暴露风险？",
+      "SPEECH": "谁在质疑你或改变立场，这句话会怎样影响他的判断？",
+      "VOTE": "讨论如何改变了你的判断和表决立场？",
+      "MISSION_CARD": "如何权衡破坏收益、同车行为和暴露风险？",
+      "ASSASSINATION": "回顾全局，哪位候选在缺乏公开依据时就表现得像梅林？"
+    },
+    "roles": {
+      "MERLIN": "谁像派西维尔，谁在试探你是否知道得太多？",
+      "PERCIVAL": "两位候选中谁更像梅林，你的保护会暴露他吗？",
+      "LOYAL_SERVANT": "谁的判断经得起验证，什么新证据会让你换人？",
+      "ASSASSIN": "谁最早准确避开坏人，谁可能是掩护梅林的派西维尔？",
+      "MORGANA": "谁可能是派西维尔，他会把你当梅林吗？",
+      "MORDRED": "谁可能是仍然信任你的梅林，何时破坏更有利？",
+      "OBERON": "谁可能是未认出的同伴，谁又在排斥你？",
+      "MINION": "谁在识别坏人，如何利用信任又避免暴露同伴？"
+    },
+    "hidden": "谁可能是你看不到的莫德雷德？",
+    "prior": "你上次对发言效果的预测（座位和轮次从 1 开始）",
+    "result": {
+      "pending": "尚无公开票型，不能假设他人的投票。",
+      "hit": "上次表决预测命中。投票不能证明信任或因果关系。",
+      "miss": "上次表决预测未命中。重新考虑对方的动机。",
+      "unknown": "投票预测无法核对，保留未知。"
+    },
+    "fields": "memoryUpdate.playerBeliefs 还可更新 trust（0–1，建议可信度，独立于阵营）、counterEvidence（最多 2 条反证，每条 80 字符）、perceivedBy（推测该玩家怎么看你，可局部填写 evilProbability、confidence、roleHypotheses、evidence，限制同上层）。",
+    "forecast": "评估这次公开发言的影响。可附 memoryUpdate.speechPrediction，选一位其他玩家，填 playerId 和 reason（80 字符内），预测至少一项：suspicion（他对你的怀疑 up/down/same）、role（他可能认为你是什么角色）、approve（他是否赞成当前提议，布尔值）。",
+    "feedback": "只根据该对象在你发言后的可见回应，核对上次态度预测，可附 memoryUpdate.predictionFeedback {outcome: supported/contradicted/unknown, evidence: 80 字符内}。据此修正 perceivedBy 和策略，证据不足用 unknown。"
+  },
   "memory": {
     "recent": "你的近期私人记忆",
     "belief": "你当前的个人认知",

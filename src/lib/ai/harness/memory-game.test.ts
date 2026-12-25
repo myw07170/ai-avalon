@@ -21,7 +21,7 @@ function response(body: unknown) {
 
 describe("memory through the provider and engine", () => {
   const matrix = Object.values(HISTORY_PRESETS).flatMap(({ harness }) =>
-    (["none", "sliding_window", "structured", "hybrid", "mixed"] as const).map(preset =>
+    (["none", "sliding_window", "structured", "hybrid", "mixed", "reflective_structured", "reflective_hybrid"] as const).map(preset =>
       ({ history: harness.context.history, preset })));
   it.each(matrix)(
     "$history.strategy / $preset isolates all five kinds of decision", async ({ history, preset }) => {
@@ -170,7 +170,7 @@ describe("memory lifecycle", () => {
       expect(seen.size).toBe(5);
     }
   });
-  it.each([2, 3] as const)("restores v%i returned and partially committed votes exactly once after JSON roundtrip", async version => {
+  it.each([2, 3, 4] as const)("restores v%i returned and partially committed votes exactly once after JSON roundtrip", async version => {
     const snapshots = new Map<string, ActiveGameSnapshot>();
     const game = savedGame(21);
     const records: DecisionRecord[] = [];
@@ -179,7 +179,8 @@ describe("memory lifecycle", () => {
     const history = version === 3 ? HISTORY_PRESETS.hybrid.harness.context.history : HISTORY_PRESETS.full.harness.context.history;
     const final = await runGame({
       state: game.checkpoint.state, rng, client: createMockAiClient(rng), isolatedRng: true,
-      clientForTurn: createMockAiClient, harness: { memory: MEMORY_PRESETS.hybrid.harness.memory, context: { history } },
+      clientForTurn: createMockAiClient, harness: {
+        memory: (version === 4 ? MEMORY_PRESETS.reflective_hybrid : MEMORY_PRESETS.hybrid).harness.memory, context: { history } },
       harnessByPlayer: version === 3 ? { 1: { context: { history: { strategy: "sliding_window", windowSize: 1 } } } } : {},
       hooks: { onHistoryTrace(t) { traces.push(t); }, onCheckpoint(checkpoint, record) {
         if (record) records.push(record);

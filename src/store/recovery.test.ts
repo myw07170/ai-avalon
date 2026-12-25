@@ -147,7 +147,7 @@ describe("store recovery lifecycle", () => {
 
     expect(storage.getItem(key)).toBeNull();
   });
-  it("keeps v3 history when an early assassination rewinds queued speech and memory", async () => {
+  it.each([3, 4])("keeps v%i history when an early assassination rewinds queued speech and memory", async version => {
     const deal = { config: createConfig(5, { seed: 23 }), preferredHumanRole: "ASSASSIN" as const,
       personas: makePlaceholderPersonas(4) };
     const leader = createGame({ ...deal, humanSeat: 0, rng: createRng(23) }).currentLeaderId;
@@ -155,7 +155,8 @@ describe("store recovery lifecycle", () => {
     store.set(aiModeAtom, "mock");
     store.set(paceMsAtom, 0);
     const release = vi.spyOn(production, "resolveProductionHarnesses").mockImplementationOnce(count =>
-      resolveGameHarnesses(count, { context: { history: { strategy: "structured" } }, memory: { strategy: "hybrid" } }));
+      resolveGameHarnesses(count, { context: { history: { strategy: "structured" } },
+        memory: { strategy: "hybrid", reflection: version === 4 ? "social_v1" : "none" } }));
     try {
       await store.set(beginGameAtom, { ...deal, humanSeat: (leader + 2) % 5, avatarSeed: 44 });
     } finally { release.mockRestore(); }
@@ -163,7 +164,7 @@ describe("store recovery lifecycle", () => {
     await vi.waitFor(() => expect(store.get(nextSpeechAtom)).toEqual({ seq: 1, enabled: true }));
     const read = () => parseActiveGameSnapshot(JSON.parse(storage.getItem(key)!).snapshot);
     const before = read();
-    expect(before.schemaVersion).toBe(3);
+    expect(before.schemaVersion).toBe(version);
     expect(before.decisions).toHaveLength(2);
     store.set(openAssassinationPromptAtom);
     const strike = store.set(confirmEarlyAssassinationAtom);
@@ -171,6 +172,10 @@ describe("store recovery lifecycle", () => {
     const after = read();
     expect(after.checkpoint.history).toEqual(before.checkpoint.history);
     expect(after.checkpoint.memory?.committedCount).toBe(1);
+    if (version === 4) {
+      expect(before.checkpoint.memory!.deltas.filter(d => d.update.speechPrediction)).toHaveLength(2);
+      expect(after.checkpoint.memory!.deltas.filter(d => d.update.speechPrediction)).toHaveLength(1);
+    }
     expect(after.checkpoint.state.speeches).toHaveLength(1);
     await store.set(saveAndExitAtom);
     await Promise.all([run, strike]);

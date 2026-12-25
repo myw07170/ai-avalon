@@ -42,6 +42,18 @@ const SILENT = "(said nothing)";
 const failCards = (n: number) => plural(n, "1 fail card", `${n} fail cards`);
 
 export const en: Messages = {
+  reflection: {
+    afterMission: n => `After mission ${n}`, maintained: "Previous beliefs retained",
+    title: "How AI beliefs evolved", observer: "Perspective", guess: "Beliefs at the time", actual: "Revealed role",
+    hint: "Follow this AI’s decisions in order. Roles and others’ views are estimates made at the time. A dash means unrecorded.",
+    lead: "Top Merlin guess", beforeStrike: "Before the strike", trust: "Trust in judgment", evil: "Chance of evil",
+    suspects: "They suspect I’m evil", impression: "Their guess about me", confidence: "Confidence",
+    evidence: "Evidence", counter: "Counterevidence", perspective: "How I think they see me",
+    full: "All beliefs at this point", removed: "Belief withdrawn", forecast: "Speech forecast", response: "Reading their reply",
+    expected: "Predicted vote", observed: "Public vote", approve: "Approve", reject: "Reject",
+    hit: "Matched", miss: "Missed", unknown: "Inconclusive", supported: "Supports forecast", contradicted: "Contradicts forecast",
+    suspicion: "Suspicion of me", up: "Higher", down: "Lower", same: "Unchanged", statement: "What I said",
+  },
   recovery: {
     title: "Unfinished game", checking: "Checking saved game…", working: "Saving or restoring your game…",
     resume: "Continue game", takeover: "Take over", abandon: "Abandon game", saveExit: "Save and exit", retry: "Retry", retryFinish: "Retry saving review",

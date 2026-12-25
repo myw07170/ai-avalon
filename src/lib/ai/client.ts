@@ -569,7 +569,8 @@ export function createAiClient(config: LlmProviderConfig): AiClient {
           // A bad optional delta must never send a valid action through the retry loop.
           if (usesBeliefs(req.harness?.memory?.strategy ?? "none") &&
               parsed && typeof parsed === "object" && "memoryUpdate" in parsed) {
-            const update = validateMemoryUpdate(parsed.memoryUpdate, req.view, true);
+            const update = validateMemoryUpdate(parsed.memoryUpdate, req.view, true,
+              req.harness?.memory?.reflection === "social_v1", req.kind);
             if (update) decision.memoryUpdate = update;
             else decision.memoryUpdateValidationFailed = true;
           }

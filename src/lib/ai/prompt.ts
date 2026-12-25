@@ -8,6 +8,7 @@ import { ROLE_ORDER, countEvil } from "../game/config";
 import { resolveHarnessConfig, usesBeliefs } from "./harness/config";
 import { maskPastSpeech, renderMemory } from "./harness/memory-context";
 import { buildHistoryContext } from "./harness/history";
+import { reflectionPrompt } from "./harness/reflection";
 import { buildPerspective } from "./perspective";
 import { PROMPT_COPY, type PromptCopy, type SectionKey } from "./prompt-copy";
 import {
@@ -384,7 +385,8 @@ function outputSection(req: AnyRequest, copy: Copy, update: boolean): string {
   const noSelfHit = banned.length > 0 ? c.output.bannedTargets(c.seatList(banned)) : "";
 
   const fields = c.outputExamples[req.kind];
-  const example = JSON.stringify(update ? { ...fields, memoryUpdate: {} } : fields);
+  const example = JSON.stringify(req.harness?.memory?.reflection === "social_v1"
+    ? { memoryUpdate: {}, ...fields } : update ? { ...fields, memoryUpdate: {} } : fields);
   const protocol = update ? "\n" + c.memory.update(ROLE_ORDER.filter(role => req.view.roleComposition[role] > 0)) : "";
   return section(
     copy,
@@ -416,6 +418,8 @@ export function buildPrompt<K extends AiDecisionKind>(req: AiDecisionRequest<K>)
     // 没有角度可给时整段消失，所以这里要过滤掉 null
     includePerspective ? perspectiveSection(view, copy, context.mentionedBy) : null,
     personal ? renderMemory(personal, memory, view.selfId, copy.c) : null,
+    memory.reflection === "social_v1" ? reflectionPrompt(view, req.kind, copy.c,
+      personal?.selfId === view.selfId ? personal.reflection : undefined, context.visible) : null,
     decisionSection(req, copy),
     outputSection(req, copy, usesBeliefs(memory.strategy)),
   ]

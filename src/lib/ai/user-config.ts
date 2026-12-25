@@ -62,3 +62,16 @@ export const userLlmConfigSchema = z
   });
 
 export type UserLlmConfig = z.infer<typeof userLlmConfigSchema>;
+
+/** Keep legacy wire validation independent of the policy for new, persisted settings. */
+export function safeModelSettings(config: Omit<UserLlmConfig, "apiKey">, apiKey?: string): boolean {
+  if (config.baseUrl) {
+    if (!isHttpUrl(config.baseUrl)) return false;
+    const url = new URL(config.baseUrl);
+    if (url.username || url.password || url.search || url.hash) return false;
+  }
+  const serialized = JSON.stringify(config.extraBody ?? {});
+  if (/"(?:api[_-]?key|access[_-]?token|authorization|password|secret)"\s*:/i.test(serialized)) return false;
+  return !apiKey || apiKey.length < 8 ||
+    ![serialized, config.model, config.baseUrl ?? ""].some((field) => field.includes(apiKey));
+}

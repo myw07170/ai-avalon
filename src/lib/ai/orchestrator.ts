@@ -48,6 +48,8 @@ import { PROMPT_COPY } from "./prompt-copy";
 import type { buildMemoryContext } from "./harness/memory-context";
 import { buildHistoryContext, historyTrace, type HistoryTrace } from "./harness/history";
 import { canReview } from "./harness/reflection";
+import { references, selectExperience, type ExperienceCheckpoint, type ExperienceSelector, type ExperienceTrace } from "./harness/experience/selection";
+import { defaults, snapshotSchema, type ExperienceSnapshot } from "./harness/experience/model";
 import { selectSpeeches } from "./harness/history-selection";
 import { createMockAiClient } from "./mock";
 import { limitAiSpeech } from "./public-speech";
@@ -157,6 +159,7 @@ export interface HumanTurn {
 }
 
 export interface DecisionRecord {
+  experienceTrace?: ExperienceTrace;
   attempt?: number;
   memoryTrace?: MemoryTrace;
   attempts?: number;
@@ -185,6 +188,7 @@ export interface DecisionRecord {
 }
 
 export interface OrchestratorHooks {
+  onExperienceTrace?: (trace: ExperienceTrace & {playerId:PlayerId; kind:AiDecisionKind})=>void;
   onHistoryTrace?: (trace: HistoryTrace) => void;
   onMemoryTrace?: (trace: MemoryTrace & { playerId: PlayerId; decisionKind: AiDecisionKind }) => void;
   /** Durable boundary, including answers received before a concurrent batch commits. */
@@ -198,6 +202,8 @@ export interface OrchestratorHooks {
 }
 
 export interface RunGameOptions {
+  experienceSnapshot?: ExperienceSnapshot;
+  experienceSelector?: ExperienceSelector;
   /** 非默认 Persona/Perspective 仅用于无存档实验。键为零基 PlayerId。 */
   harness?: HarnessOverrides;
   harnessByPlayer?: PlayerHarnessOverrides;
@@ -246,6 +252,7 @@ export interface Turn {
 }
 
 export interface RunCheckpoint {
+  experience?: ExperienceCheckpoint;
   history?: HistoryCheckpoint;
   memory?: MemoryCheckpoint;
   state: GameState;
@@ -307,11 +314,14 @@ async function takeTurn(
   const history = (harness ?? DEFAULT_HARNESS_CONFIG).context.history;
   const personal = readMemory?.(view, harness && usesRecent(harness.memory.strategy) && history.strategy !== "full"
     ? selectSpeeches(view.speeches, history).verbatim : undefined);
+  const chosen = harness?.experience?.use && options.experienceSnapshot ?
+    selectExperience(options.experienceSnapshot,view,kind,harness.experience,options.locale??"zh",options.experienceSelector) : undefined;
   const request: AiDecisionRequest<AiDecisionKind> = {
     kind,
     view,
     persona: requirePersona(state, playerId),
     ...(harness ? { harness: requestHarness(harness) } : {}),
+    ...(chosen?.items.length ? {experience:chosen.items} : {}),
     ...(personal?.memory ? { memory: personal.memory } : {}),
     legalActions,
     maxRetries: options.maxRetries ?? DEFAULT_MAX_RETRIES,
@@ -328,7 +338,7 @@ async function takeTurn(
     });
     throw error;
   });
-  const { memoryUpdate, memoryUpdateValidationFailed, ...result } = answer;
+  const { memoryUpdate, memoryUpdateValidationFailed, usedExperienceIds, invalidExperienceIds, ...result } = answer;
   const latencyMs = Math.round(performance.now() - startedAt);
 
   const wanted = toGameAction(kind, playerId, result.payload);
@@ -351,7 +361,10 @@ async function takeTurn(
   };
   // Keep only the attempt count when debug would contain a private prompt or delta.
   const attempts = result.debug?.attempts;
-  if (harness && harness.memory.strategy !== "none") delete result.debug;
+  if (chosen || (harness && harness.memory.strategy !== "none")) delete result.debug;
+  const checked = references(usedExperienceIds, chosen?.injected ?? []);
+  const experienceTrace = chosen && {eligible:chosen.eligible, injected:chosen.injected, chars:chosen.chars,
+    used: discarded ? [] : checked.used, invalid:checked.invalid || !!invalidExperienceIds};
   const attempt = kind === "MISSION_CARD" ? view.proposalHistory.at(-1)?.attempt :
     kind === "ASSASSINATION" ? undefined : view.rejectCount;
 
@@ -359,6 +372,7 @@ async function takeTurn(
     action,
     ...(pendingUpdate ? { pendingUpdate } : {}),
     record: {
+      ...(experienceTrace && {experienceTrace}),
       ...(memoryTrace ? { memoryTrace, attempt, attempts } : {}),
       playerId,
       kind,
@@ -464,15 +478,23 @@ export async function runGame(options: RunGameOptions): Promise<GameState> {
   const history = options.checkpoint ? historyCheckpointSchema.optional().parse(options.checkpoint.history) :
     requested && newHistoryCheckpoint(requested);
   if (history && (!saved || history.configs.length !== state.players.length)) throw new Error("Invalid history checkpoint");
+  if (options.experienceSnapshot) options = {...options,experienceSnapshot:snapshotSchema.parse(options.experienceSnapshot)};
+  const experience = options.checkpoint ? options.checkpoint.experience :
+    requested?.some(c=>c.experience?.use || c.experience?.learn) ? {
+      ref:String(options.experienceSnapshot?.revision??0), configs:requested.map(c=>c.experience??defaults)
+    } : undefined;
+  if (experience?.configs.some(c=>c.use) && (!options.experienceSnapshot ||
+    (options.checkpoint && /^\d+$/.test(experience.ref) && String(options.experienceSnapshot.revision)!==experience.ref)))
+    throw new Error("Missing or inconsistent experience snapshot");
   const harnesses = options.checkpoint ? saved?.configs.map((memory, id) =>
-    resolveHarnessConfig({ memory, context: { history: history?.configs[id] } })) : requested;
+    resolveHarnessConfig({ experience:experience?.configs[id], memory, context: { history: history?.configs[id] } })) : requested;
   const memory = saved && restoreMemory(saved, records);
   let batch = options.checkpoint?.batch ? structuredClone(options.checkpoint.batch) : null;
   const checkpoint = (committed?: DecisionRecord) => {
     signal?.throwIfAborted();
     // Never hand hooks a batch that in-flight promises can subsequently mutate.
     return hooks?.onCheckpoint?.(structuredClone({
-      state, batch, ...(saved ? { memory: saved } : {}), ...(history ? { history } : {}),
+      state, batch, ...(experience && {experience}), ...(saved ? { memory: saved } : {}), ...(history ? { history } : {}),
     }), committed);
   };
 
@@ -550,6 +572,7 @@ export async function runGame(options: RunGameOptions): Promise<GameState> {
         currentBatch.cursor += 1;
         if (currentBatch.cursor === currentBatch.turns.length) batch = null;
         await checkpoint(record ?? undefined);
+        if(record?.experienceTrace) hooks?.onExperienceTrace?.({...structuredClone(record.experienceTrace),playerId:record.playerId,kind:record.kind});
         trace(record);
         await hooks?.onState?.(state);
       }

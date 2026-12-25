@@ -4,7 +4,7 @@
 
 ## 启用和对照
 
-网页正式新局仍由 [production.ts](../../src/lib/ai/harness/production.ts) 中的 `baseline-v1` 选择 full 和 none。要在测试部署体验复盘，在该文件改用 `...MEMORY_PRESETS.reflective_structured` 并更换测试发布标识，重新构建后开新局。旧局按自己的配置恢复。无界面运行直接传给 `runGame`。
+网页正式新局仍由 [production.ts](../../src/lib/ai/harness/production.ts) 中的 `experience-v1` 选择 full 和 none。要在测试部署体验复盘，在该文件改用 `...MEMORY_PRESETS.reflective_structured.harness` 并更换测试发布标识，重新构建后开新局。旧局按自己的配置恢复。无界面运行直接传给 `runGame`。
 
 ```ts
 import { MEMORY_PRESETS } from "@/lib/ai/harness/presets";

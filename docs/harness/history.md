@@ -56,7 +56,7 @@ await runGame({
 
 也可直接传 `harness: { context: { history: { strategy: "hybrid", windowSize: 2 } } }`。兼容基线、本局、座位按此顺序逐字段覆盖。开局校验并冻结，HTTP 只携带当前座位配置。旧请求省略 history 时固定为 full。两个预设集合都包含完整 harness，组合时分别选取 context 和 memory，避免覆盖另一组参数。
 
-正式新局在 [production.ts](../../src/lib/ai/harness/production.ts) 选择预设。当前 `baseline-v1` 使用 full、none 并开启人设与个人视角。若仅切换历史，可把 `...MEMORY_PRESETS.none` 换成 `...HISTORY_PRESETS.hybrid` 并引入该预设，更新发布 ID、发布配置测试，重新构建。若需要私人记忆，按上例显式组合。先部署可读取 v3 的版本，回滚也要保留读档能力。
+正式新局在 [production.ts](../../src/lib/ai/harness/production.ts) 选择预设。当前 `experience-v1` 使用 full、none 并开启人设与个人视角。若仅切换历史，可把 `...MEMORY_PRESETS.none.harness` 换成 `...HISTORY_PRESETS.hybrid.harness` 并引入该预设，更新发布 ID、发布配置测试，重新构建。若需要私人记忆，按上例显式组合。先部署可读取 v3 的版本，回滚也要保留读档能力。
 
 [恢复协议](../game-recovery.md)中 v1 为 full 和 none，v2 为 full 加原局 Memory。任一历史参数偏离默认值时，即使只是修改未启用的预算，新局也使用 v3。逐座位完整配置保存在 `checkpoint.history.configs`。继续对局从检查点读取配置，保留原语言，忽略新发布选择。压缩结果、完整 Prompt 和 HistoryTrace 不写入存档。
 

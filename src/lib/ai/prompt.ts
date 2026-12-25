@@ -400,8 +400,9 @@ function outputSection(req: AnyRequest, copy: Copy, update: boolean): string {
 // ---------------------------------------------------------------------------
 
 /** 双语提示词使用同一段落结构。完整历史的长度与身份边界由测试覆盖。 */
+import { renderExperience, validContext } from "./harness/experience/selection";
 export function buildPrompt<K extends AiDecisionKind>(req: AiDecisionRequest<K>): string {
-  const { context: { includePersona, includePerspective, history }, memory } = resolveHarnessConfig(req.harness);
+  const { context: { includePersona, includePerspective, history }, memory, experience } = resolveHarnessConfig(req.harness);
   const copy = copyOf(req);
   const { view } = req;
   const context = buildHistoryContext(view, history, copy.c);
@@ -420,6 +421,7 @@ export function buildPrompt<K extends AiDecisionKind>(req: AiDecisionRequest<K>)
     personal ? renderMemory(personal, memory, view.selfId, copy.c) : null,
     memory.reflection === "social_v1" ? reflectionPrompt(view, req.kind, copy.c,
       personal?.selfId === view.selfId ? personal.reflection : undefined, context.visible) : null,
+    req.experience && validContext(req.experience, view, experience, req.locale) ? renderExperience(req.experience, req.locale) : null,
     decisionSection(req, copy),
     outputSection(req, copy, usesBeliefs(memory.strategy)),
   ]

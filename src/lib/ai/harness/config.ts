@@ -1,3 +1,4 @@
+import { defaults, experienceConfigSchema, type ExperienceConfig } from "./experience/model";
 import { z } from "zod";
 import type { PlayerId } from "../../game/types";
 
@@ -38,11 +39,13 @@ const contextSchema = z.strictObject({
 
 export const harnessOverridesSchema = z.strictObject({
   context: contextSchema.partial().extend({ history: historyConfigSchema.partial().optional() }).optional(),
+  experience: experienceConfigSchema.partial().optional(),
   memory: memoryFields.partial().optional(),
 });
 export type HarnessOverrides = z.infer<typeof harnessOverridesSchema>;
 export type HarnessConfig = {
   readonly context: Readonly<z.infer<typeof contextSchema> & { history: HistoryConfig }>;
+  readonly experience?: ExperienceConfig;
   readonly memory: MemoryConfig;
 };
 export type PlayerHarnessOverrides = Readonly<Record<PlayerId, HarnessOverrides>>;
@@ -63,10 +66,11 @@ export function resolveHarnessConfig(
   overrides?: HarnessOverrides,
   base: HarnessConfig = DEFAULT_HARNESS_CONFIG,
 ): HarnessConfig {
-  const { context, memory } = overrides === undefined ? {} : harnessOverridesSchema.parse(overrides);
+  const { context, memory, experience } = overrides === undefined ? {} : harnessOverridesSchema.parse(overrides);
   const history = context?.history;
   const reflection = memory?.reflection ?? base.memory.reflection;
   return Object.freeze({
+    ...((experience || base.experience) && { experience: Object.freeze(experienceConfigSchema.parse({ ...defaults, ...base.experience, ...experience })) }),
     memory: Object.freeze(memoryConfigSchema.parse({
       strategy: memory?.strategy ?? base.memory.strategy,
       // Omission is the legacy wire representation of "none".
@@ -122,7 +126,7 @@ export function hasDefaultHistory({ context }: HarnessConfig): boolean {
 
 export function isDefaultHarness(config: HarnessConfig): boolean {
   const defaults = DEFAULT_HARNESS_CONFIG.memory;
-  return hasDefaultContextSwitches(config) && hasDefaultHistory(config) && (Object.keys(defaults) as (keyof MemoryConfig)[])
+  return !config.experience?.use && !config.experience?.learn && hasDefaultContextSwitches(config) && hasDefaultHistory(config) && (Object.keys(defaults) as (keyof MemoryConfig)[])
     .every(key => config.memory[key] === defaults[key]);
 }
 
@@ -134,6 +138,7 @@ export function newHistoryCheckpoint(configs: readonly HarnessConfig[]): History
 export function requestHarness(config: HarnessConfig): HarnessOverrides {
   const { includePersona, includePerspective } = config.context;
   return {
+    ...(config.experience?.use && { experience: config.experience }),
     context: hasDefaultHistory(config) ? { includePersona, includePerspective } : config.context,
     ...(config.memory.strategy === "none" ? {} : { memory: config.memory }),
   };

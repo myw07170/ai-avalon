@@ -1,3 +1,5 @@
+import { checkpointSchema, traceSchema } from "../ai/harness/experience/selection";
+import type { ExperienceSnapshot } from "../ai/harness/experience/model";
 import { z } from "zod";
 import { MIN_PLAYERS, MAX_PLAYABLE_PLAYERS, validateConfig, getAwaitingPlayerIds, assertLegal, reduce, createRng, toPlayerView, toSpectatorView } from "../game";
 import type { GameState, GameAction } from "../game";
@@ -8,7 +10,7 @@ import { memoryUpdateSchema, validTargets } from "../ai/harness/belief";
 import { historyCheckpointSchema, usesBeliefs } from "../ai/harness/config";
 import { checkMemoryLog, memoryCheckpointSchema, memoryTraceSchema } from "../ai/harness/memory";
 import { eligible } from "../ai/harness/memory-context";
-import { userLlmConfigSchema } from "../ai/user-config";
+import { safeModelSettings, userLlmConfigSchema } from "../ai/user-config";
 
 const seat = z.number().int().min(0).max(MAX_PLAYABLE_PLAYERS - 1);
 const uint = z.number().int().min(0).max(0xffffffff);
@@ -50,6 +52,7 @@ const stateSchema = z.object({
 }) satisfies z.ZodType<GameState>;
 
 const decisionSchema = z.object({
+  experienceTrace: traceSchema.optional(),
   attempt: z.int().nonnegative().optional(), attempts: z.int().nonnegative().optional(), memoryTrace: memoryTraceSchema.optional(),
   playerId: seat, kind: aiDecisionKindSchema, phase, missionIndex: z.number().int(), action: actionSchema,
   result: z.object({ payload: z.unknown(), fallback: z.boolean() }),
@@ -61,9 +64,10 @@ const decisionSchema = z.object({
 }).transform((value) => value as DecisionRecord);
 
 export const activeGameSnapshotSchema = z.strictObject({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), gameId: z.string().uuid(), gameSessionId: z.string().uuid().nullable(),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]), gameId: z.string().uuid(), gameSessionId: z.string().uuid().nullable(),
   savedAt: z.string().datetime(),
   checkpoint: z.object({
+    experience: checkpointSchema.optional(),
     state: stateSchema, memory: memoryCheckpointSchema.optional(),
     history: historyCheckpointSchema.optional(),
     batch: z.object({
@@ -98,8 +102,16 @@ function validateSnapshot(value: unknown): ActiveGameSnapshot {
   const { state, batch, memory, history } = snapshot.checkpoint;
   if ((snapshot.schemaVersion >= 2) !== !!memory) throw new Error("Incompatible memory version");
   const social = memory?.configs.some(c => c.reflection === "social_v1") ?? false;
-  if ((snapshot.schemaVersion === 4) !== social) throw new Error("Incompatible reflection version");
-  if ((!social && (snapshot.schemaVersion === 3) !== !!history) || (history && history.configs.length !== state.players.length))
+  const exp = snapshot.checkpoint.experience;
+  if (exp && snapshot.model && !safeModelSettings(snapshot.model)) throw new Error("Unsafe model settings");
+  if ((snapshot.schemaVersion === 5) !== !!exp || (exp && (exp.ref !== snapshot.gameId || exp.configs.length !== state.players.length || snapshot.aiMode !== "remote"))) throw new Error("Invalid experience version");
+  for (const record of [...snapshot.decisions, ...(batch?.turns.flatMap(t => t?.record ? [t.record] : []) ?? [])]) {
+    const cfg = exp?.configs[record.playerId], trace = record.experienceTrace;
+    if (!!trace !== (!!cfg?.use && !record.auto) || (trace && (!cfg || trace.chars > cfg.budget || trace.injected.length > cfg.limit ||
+      ((record.rescued || record.result.fallback) && trace.used.length)))) throw new Error("Invalid experience trace");
+  }
+  if (!exp && (snapshot.schemaVersion === 4) !== social) throw new Error("Incompatible reflection version");
+  if ((!exp && !social && (snapshot.schemaVersion === 3) !== !!history) || (history && history.configs.length !== state.players.length))
     throw new Error("Incompatible history version");
   const roles = rolesToCounts(state.config.roles);
   if (memory) checkMemoryLog(memory, snapshot.decisions, state.players.length, roles, snapshot.humanSeat);
@@ -171,5 +183,5 @@ export function summarizeActiveGame(snapshot: ActiveGameSnapshot, occupied = fal
   return { gameId: snapshot.gameId, savedAt: snapshot.savedAt, playerCount: state.players.length, humanSeat: snapshot.humanSeat, phase: state.phase, missionIndex: state.missionIndex, aiMode: snapshot.aiMode, needsApiKey: snapshot.model !== null, occupied, compatible: true };
 }
 export interface ActiveGameHandle { gameId: string; writerId: string; epoch: number; revision: number; }
-export interface ActiveGameEnvelope { snapshot: ActiveGameSnapshot; handle: ActiveGameHandle; }
+export interface ActiveGameEnvelope { library?: ExperienceSnapshot; snapshot: ActiveGameSnapshot; handle: ActiveGameHandle; }
 export type { RunCheckpoint };

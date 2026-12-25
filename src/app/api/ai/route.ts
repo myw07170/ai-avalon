@@ -122,7 +122,8 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     if (authenticatedUserId && gameSessionId) {
-      const authorized = await authorizeActiveGameAiCall(authenticatedUserId, gameSessionId, request.headers.get("X-Active-Game"), userLlmConfig ? "user" : "platform");
+      const authorized = await authorizeActiveGameAiCall(authenticatedUserId, gameSessionId, request.headers.get("X-Active-Game"), userLlmConfig ? "user" : "platform", { ...req, userLlmConfig });
+      if (!authorized && req.experience) throw new ActiveGameError("GAME_CONFLICT");
       if (!authorized && userLlmConfig) {
         await recordUserAiCall(authenticatedUserId, gameSessionId);
       } else if (!authorized) {
@@ -130,7 +131,7 @@ export async function POST(request: Request): Promise<Response> {
       }
     }
     const result = await createAiClient(config).decide(req);
-    if (req.harness?.memory?.strategy && req.harness.memory.strategy !== "none" && result.debug) {
+    if ((req.experience || (req.harness?.memory?.strategy && req.harness.memory.strategy !== "none")) && result.debug) {
       result.debug = { attempts: result.debug.attempts, prompt: "", raw: "" };
     }
     return Response.json(result, { headers: responseHeaders });

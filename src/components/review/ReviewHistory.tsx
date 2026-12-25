@@ -175,7 +175,7 @@ function DeleteReviewDialog({
             {msg.history.deleteTitle}
           </Dialog.Title>
           <Dialog.Description className="mt-2 text-sm leading-relaxed text-muted">
-            {brief ? msg.history.deleteDescription(brief.title) : msg.history.deleteDescription("")}
+            {brief ? msg.history.deleteDescription(brief.title) : msg.history.deleteDescription("")} {msg.experience.removeNote}
           </Dialog.Description>
 
           {error && (

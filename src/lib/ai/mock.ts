@@ -211,6 +211,7 @@ export function createMockAiClient(rng: RngFn): AiClient {
       }
       return {
         payload,
+        ...(req.experience?.[0] && { usedExperienceIds: [req.experience[0].id] }),
         ...(memoryUpdate ? { memoryUpdate } : {}),
         fallback: false,
         debug: {

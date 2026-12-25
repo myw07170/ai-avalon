@@ -1,3 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
+import { command } from "./experience";
+import { selectExperience } from "../ai/harness/experience/selection";
+import { snapshotSchema } from "../ai/harness/experience/model";
+import type { AiDecisionHttpRequest } from "../ai/schema";
+import { resolveProductionHarnesses } from "../ai/harness/production";
+import { decisionKindOf } from "../ai/orchestrator";
+import { getLegalActions } from "../game/legal";
 import { z } from "zod";
 import { consumeWatchaCredit, readWatchaConfig, WatchaError } from "@/lib/credits/watcha";
 import { parseActiveGameSnapshot, summarizeActiveGame, type ActiveGameEnvelope } from "@/lib/active-game/snapshot";
@@ -62,6 +70,8 @@ export async function startActiveGame(userId: string, raw: unknown) {
   const input = z.object({ snapshot: z.unknown(), writerId: z.string().uuid() }).parse(raw);
   const snapshot = parseActiveGameSnapshot(input.snapshot);
   if (snapshot.checkpoint.state.phase !== "SETUP" || snapshot.checkpoint.batch || snapshot.decisions.length || snapshot.gameSessionId) throw new ActiveGameError("INVALID_SAVE", 400);
+  if (snapshot.checkpoint.experience && !isDeepStrictEqual(snapshot.checkpoint.experience.configs,
+    resolveProductionHarnesses(snapshot.checkpoint.state.players.length).map(c=>c.experience))) throw new ActiveGameError("INVALID_SAVE",400);
   const config = readWatchaConfig();
   const payload = { ...input, snapshot, aiCallLimit: readMaxAiCallsPerGame(), ...(config.status === "ready" && { watchaEntitlementId: config.entitlementId }) };
   let envelope;
@@ -121,7 +131,12 @@ export async function finishActiveGame(userId: string, raw: unknown) {
   const review = createSavedReviewSnapshot({ view, decisions: snapshot.decisions, avatarSeed: snapshot.avatarSeed,
     reflection: projectReflection(view, snapshot.decisions, snapshot.checkpoint.memory) });
   if (!review) throw new ActiveGameError("INVALID_SAVE", 400);
-  return activeGameCommand(userId, "finish", { ...handle, review });
+  const result=await databaseCommand<{learningId?:string;learningUnavailable?:boolean}>(userId,"finish",{...handle,review});
+  if(result?.learningId && !snapshot.model){
+    try { (await import("./learning")).schedule(userId,result.learningId); }
+    catch { /* The durable job remains runnable by Cron. */ }
+  }
+  return result;
 }
 
 /** Active sessions require the current writer even if an old client omits the header. */
@@ -145,13 +160,31 @@ export async function finishActiveGameFromReviewRequest(userId: string, sessionI
 }
 
 /** Lease verification and quota consumption share the same account transaction. */
-export async function authorizeActiveGameAiCall(userId: string, sessionId: string, header: string | null, source: "user" | "platform"): Promise<boolean> {
+export async function authorizeActiveGameAiCall(userId: string, sessionId: string, header: string | null, source: "user" | "platform", req?: AiDecisionHttpRequest): Promise<boolean> {
   const envelope = await activeGameCommand(userId, "read");
   if (!envelope || envelope.snapshot.gameSessionId !== sessionId) return false;
   let handle;
   try { handle = handleSchema.parse(JSON.parse(header ?? "null")); }
   catch { throw new ActiveGameError("GAME_CONFLICT"); }
   if (handle.gameId !== envelope.handle.gameId) throw new ActiveGameError("GAME_CONFLICT");
+  const saved=envelope.snapshot;
+  if (saved.checkpoint.experience) {
+    const batch=saved.checkpoint.batch, seat=req?.view.selfId;
+    if(!req || !batch || seat===undefined || !batch.seats.includes(seat) || seat===saved.humanSeat ||
+      batch.turns[batch.seats.indexOf(seat)] || saved.locale!==req.locale) throw new ActiveGameError("GAME_CONFLICT");
+    if(req.userLlmConfig){
+      const {apiKey: _key,...settings}=req.userLlmConfig;
+      if(!isDeepStrictEqual(settings,saved.model)) throw new ActiveGameError("GAME_CONFLICT");
+    }
+    const view=toPlayerView(batch.base,seat), legal=getLegalActions(batch.base,seat);
+    const cfg=saved.checkpoint.experience.configs[seat]!;
+    if(!legal[0] || decisionKindOf(legal[0])!==req.kind || !isDeepStrictEqual(view,req.view) ||
+      !isDeepStrictEqual(legal,req.legalActions)) throw new ActiveGameError("GAME_CONFLICT");
+    const frozen=snapshotSchema.parse(await command(userId,"frozen",{gameId:saved.gameId,role:view.selfRole,team:view.selfTeam}));
+    const {items}=selectExperience(frozen,view,req.kind,cfg,saved.locale);
+    if(!isDeepStrictEqual(req.experience??[],items) || (cfg.use && !isDeepStrictEqual(req.harness?.experience,cfg)))
+      throw new ActiveGameError("GAME_CONFLICT");
+  } else if(req?.experience) throw new ActiveGameError("GAME_CONFLICT");
   await activeGameCommand(userId, "authorize_ai", { ...handle, sessionId, source });
   return true;
 }

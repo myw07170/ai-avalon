@@ -68,7 +68,7 @@ describe("isMissingReviewColumnsError", () => {
       },
     });
     const select = vi.fn(() => ({ single }));
-    const eqUserId = vi.fn(() => ({ select }));
+    const eqUserId = vi.fn(() => ({ eq: () => ({ select }) }));
     const eqSessionId = vi.fn(() => ({ eq: eqUserId }));
     const update = vi.fn(() => ({ eq: eqSessionId }));
     const from = vi.fn(() => ({ update }));

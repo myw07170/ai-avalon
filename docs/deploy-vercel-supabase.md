@@ -100,7 +100,7 @@ Use:
 
 Each release commit selects **one Harness version for all new web games** in
 [production.ts](../src/lib/ai/harness/production.ts). The current selection is
-`baseline-v1`. Existing games resume with their saved history and memory settings.
+`experience-v1`. Existing games resume with their saved history and memory settings.
 The selection applies at game creation. The AI endpoint continues to validate
 requests against its schema without enforcing a release ID.
 
@@ -115,7 +115,7 @@ Manual deployments are still possible, so use the release branch for production 
 1. Update `PRODUCTION_HARNESS`, its ID and the [expected configuration for every seat](../src/lib/ai/harness/production.test.ts)
    in the same release commit. Keep Persona and Perspective at the settings supported by saved games.
 2. Check save compatibility before enabling the design. The current release writes
-   v2. Non-default history requires v3 unless a seat uses `social_v1`, which requires
+   v5 for authenticated remote games using Experience and v2 for default local games. Without Experience, non-default history requires v3 unless a seat uses `social_v1`, which requires
    v4 and can also store history. See the [recovery protocol](./game-recovery.md).
 3. Run `npm test -- src/lib/ai/harness/production.test.ts src/store/recovery.test.ts`.
    In a preview with separate test credentials, start a new game and resume a game
@@ -198,6 +198,14 @@ separate reasoning context stays within the current request for validation retri
 References: [QwenCloud thinking](https://docs.qwencloud.com/developer-guides/text-generation/thinking),
 [Vercel Fluid compute](https://vercel.com/docs/fluid-compute),
 [Vercel duration](https://vercel.com/docs/functions/configuring-functions/duration).
+
+## Experience
+
+1. Apply [the Experience migration](../supabase/migrations/20261225010000_experience.sql) after all earlier migrations. It wraps the existing game RPC. Keep v5 readers in any rollback. Older games continue without learning.
+2. Set a dedicated random server-only `EXPERIENCE_CRON_SECRET`. Optionally set `EXPERIENCE_PRICES_USD` to a JSON object keyed by model ID, with numeric input and output USD per million tokens. Missing provider usage or missing rates mean unknown cost.
+3. Enable pg_cron and pg_net. In [Supabase Vault](https://supabase.com/docs/guides/functions/schedule-functions) set `avalon_base_url` to the HTTPS deployment origin and `avalon_experience_cron_secret` to the same dedicated secret. Run [the scheduler SQL](../supabase/experience-cron.sql) separately. Each minute it checks for platform work or expired temporary material. The internal POST returns 202 and schedules bounded work. Never use a Supabase admin key as the scheduler secret.
+4. Verify unauthorized POST returns 403, inspect cron.job_run_details and check that unfinished platform games are picked up after the browser closes. Monitor unknown calls, failed steps, aged pending tasks and temporary data older than seven days. The cleanup task must remain enabled for BYOK deployments too.
+5. Test both new and resumed games in an isolated preview before enabling the release. To roll back new games, omit experience from the release preset and retain the v5 readers, worker and migration until existing games finish. To pause platform scheduling during an incident, disable the Cron job and the immediate worker together. Explicit retries may incur additional provider charges.
 
 ## Manual Acceptance
 

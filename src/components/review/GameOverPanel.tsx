@@ -5,6 +5,7 @@ import { useAtomValue, useSetAtom } from "jotai";
 import { useId, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
+  learningSessionAtom,
   errorAtom,
   viewAtom,
   restartGameAtom,
@@ -18,6 +19,7 @@ import { cn } from "@/lib/utils";
 import type { AnyView } from "@/lib/game";
 import type { DecisionRecord } from "@/lib/ai/orchestrator";
 import { SeatRing } from "@/components/table/SeatRing";
+import { LearningPanel } from "./LearningPanel";
 import { ReflectionPanel } from "./ReflectionPanel";
 import type { ReflectionReview } from "@/lib/reflection-review";
 import { SeatAvatar } from "@/components/table/SeatAvatar";
@@ -39,6 +41,7 @@ export function GameOverPanel() {
   const view = useAtomValue(viewAtom);
   const avatarSeed = useAtomValue(seatAvatarSeedAtom);
   const decisions = useAtomValue(reviewDecisionsAtom);
+  const learningId=useAtomValue(learningSessionAtom);
   const reflection = useAtomValue(reviewReflectionAtom);
   const error = useAtomValue(errorAtom);
   const reset = useSetAtom(restartGameAtom);
@@ -48,6 +51,7 @@ export function GameOverPanel() {
     <GameOverReview
       view={view}
       decisions={decisions}
+      learningId={learningId}
       reflection={reflection}
       avatarSeed={avatarSeed}
       footer={
@@ -74,11 +78,13 @@ export function GameOverReview({
   view,
   decisions,
   reflection,
+  learningId,
   avatarSeed,
   footer,
 }: {
   view: AnyView | null;
   decisions: readonly DecisionRecord[];
+  learningId?: string|null;
   reflection?: ReflectionReview;
   avatarSeed: number;
   footer?: React.ReactNode;
@@ -95,8 +101,10 @@ export function GameOverReview({
     <main className="mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col items-center gap-5 px-4 py-6 sm:px-8 sm:py-8">
       {brief && view ? (
         <Result brief={brief} view={view} avatarSeed={avatarSeed}
-          reflection={view.reveal && reflection?.length ?
-            <ReflectionPanel view={view} decisions={decisions} events={reflection} /> : null} />
+          reflection={view.reveal && <>
+            {learningId && <LearningPanel id={learningId}/>}
+            {reflection?.length ? <ReflectionPanel view={view} decisions={decisions} events={reflection} /> : null}
+          </>} />
       ) : (
         <NoReveal />
       )}

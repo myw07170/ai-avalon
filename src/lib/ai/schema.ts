@@ -1,5 +1,6 @@
 /** 校验模型输出形状并忽略额外字段。动作的游戏合法性由引擎校验。 */
 import type { AiDecisionRequest } from "./decision";
+import { contextSchema, validContext } from "./harness/experience/selection";
 import { z } from "zod";
 import { harnessOverridesSchema, resolveHarnessConfig, usesBeliefs } from "./harness/config";
 import { memoryContextSchema, renderMemory, validBeliefLine } from "./harness/memory-context";
@@ -137,10 +138,12 @@ export const aiDecisionRequestSchema = z.object({
    */
   locale: localeSchema.default("zh"),
   harness: harnessOverridesSchema.optional(),
+  experience: contextSchema.optional(),
   memory: memoryContextSchema.optional(),
   userLlmConfig: userLlmConfigSchema.optional(),
 }).refine(req => {
   if (req.harness?.memory?.reflection === "social_v1" && !usesBeliefs(req.harness.memory.strategy ?? "none")) return false;
+  if (req.experience && !validContext(req.experience,req.view,resolveHarnessConfig(req.harness).experience,req.locale)) return false;
   if (!req.memory) return true;
   if (!Array.isArray(req.view.players) || !req.view.roleComposition) return false;
   const config = resolveHarnessConfig(req.harness).memory;

@@ -56,6 +56,9 @@ import type { StatefulRng } from "@/lib/game/rng";
 import { isClientAuthRequired } from "@/lib/supabase/config";
 import { SpeechPlayer, VOICE_STORAGE_KEY } from "@/lib/tts/playback";
 
+import { defaults as experienceDefaults, type ExperienceSnapshot } from "@/lib/ai/harness/experience/model";
+const experienceLibraryAtom = atom<ExperienceSnapshot | undefined>(undefined);
+export const learningSessionAtom = atom<string | null>(null);
 const persistenceAtom = atom<ActiveGamePersistence | null>(null);
 const persistenceOwnerAtom = atom<string | undefined>(undefined);
 const checkpointAtom = atom<RunCheckpoint | null>(null);
@@ -100,7 +103,7 @@ function snapshotOf(get: Getter): ActiveGameSnapshot {
   });
   const checkpoint = get(checkpointAtom) ?? { state, batch: null };
   return {
-    schemaVersion: checkpoint.memory?.configs.some(c => c.reflection === "social_v1") ? 4 :
+    schemaVersion: checkpoint.experience ? 5 : checkpoint.memory?.configs.some(c => c.reflection === "social_v1") ? 4 :
       checkpoint.history ? 3 : checkpoint.memory ? 2 : 1,
     gameId: get(activeGameIdAtom)!, gameSessionId: get(gameSessionIdAtom), savedAt: new Date().toISOString(),
     checkpoint: { ...checkpoint, batch: checkpoint.batch ? {
@@ -176,6 +179,7 @@ export const beginGameAtom = atom(null, async (get, set, input: CreateGameInput)
     const envelope = await persistence.start(parseActiveGameSnapshot(snapshotOf(get)));
     if (get(persistenceAtom) !== persistence) return;
     set(gameSessionIdAtom, envelope.snapshot.gameSessionId);
+    set(experienceLibraryAtom,envelope.library);
     window.dispatchEvent(new Event(GAME_CREDITS_CHANGED_EVENT));
   } catch (error) {
     if (get(persistenceAtom) !== persistence) return;
@@ -196,13 +200,14 @@ export const resumeSavedGameAtom = atom(null, async (get, set, input: { gameId: 
   set(recoveryErrorCodeAtom, null);
   try {
     get(abortAtom)?.abort();
-    const { snapshot } = await persistence.resume(input.gameId, input.takeover ?? false);
+    const { snapshot, library } = await persistence.resume(input.gameId, input.takeover ?? false);
     if (get(persistenceAtom) !== persistence) return;
     if (snapshot.model && !input.apiKey?.trim()) {
       await persistence.release();
       throw new SaveError("API_KEY_REQUIRED");
     }
     set(resetGameAtom);
+    set(experienceLibraryAtom,library);
     set(activeGameIdAtom, snapshot.gameId);
     set(gameSessionIdAtom, snapshot.gameSessionId);
     set(gameStateAtom, snapshot.checkpoint.state);
@@ -274,11 +279,28 @@ export const restartGameAtom = atom(null, async (get, set) => {
   else { set(resetGameAtom); await set(refreshRecoveryAtom); }
 });
 
+async function continueLearning(id:string,apiKey:string) {
+  // One bounded batch per request. The key never enters a durable queue.
+  try {
+    for(let i=0;i<10;i++) {
+      const response=await fetch("/api/game-sessions/"+id+"/learning/continue",{
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey}),
+      });
+      if(!response.ok || !(await response.json()).more) break;
+    }
+  } catch { /* The review panel offers continuation. */ }
+}
 export const retryFinishAtom = atom(null, async (get, set) => {
   const persistence = get(persistenceAtom);
   if (!persistence?.envelope || get(gameStateAtom)?.phase !== "GAME_OVER") return;
   try {
+    const id = get(gameSessionIdAtom), model = get(gameUserLlmConfigAtom);
+    const learn = get(checkpointAtom)?.experience?.configs.some(c=>c.learn);
     await persistence.finish();
+    if (id && learn && get(persistenceAtom) === persistence && get(gameSessionIdAtom)===id) {
+      set(learningSessionAtom,id);
+      if (model) void continueLearning(id,model.apiKey);
+    }
     if (get(persistenceAtom) !== persistence) return;
     set(recoveryErrorCodeAtom, null);
     window.dispatchEvent(new Event(GAME_REVIEWS_CHANGED_EVENT));
@@ -949,7 +971,10 @@ export const createGameAtom = atom(null, (_get, set, input: CreateGameInput) => 
     set(gameLocaleAtom, _get(localeAtom));
     set(gameAiModeAtom, _get(aiModeAtom));
     const harnesses = resolveProductionHarnesses(config.playerCount);
-    set(checkpointAtom, { state, batch: null, memory: newMemoryCheckpoint(harnesses), history: newHistoryCheckpoint(harnesses) });
+    const configs = harnesses.map(c=>c.experience??experienceDefaults);
+    const experience = _get(persistenceAtom)?.owner && _get(aiModeAtom)==="remote" && configs.some(c=>c.learn || c.use)
+      ? {ref:_get(activeGameIdAtom)!,configs} : undefined;
+    set(checkpointAtom, { state, batch: null, experience, memory: newMemoryCheckpoint(harnesses), history: newHistoryCheckpoint(harnesses) });
     set(mySeatAtom, humanSeat);
     set(gameSessionIdAtom, input.gameSessionId ?? null);
     set(gameUserLlmConfigAtom, input.userLlmConfig ?? null);
@@ -1057,6 +1082,7 @@ export const runGameAtom = atom(null, async (get, set) => {
     const final = await runGame({
       state,
       checkpoint: get(checkpointAtom) ?? undefined,
+      experienceSnapshot:get(experienceLibraryAtom),
       committedDecisions: get(decisionsAtom),
       isolatedRng: true,
       ...(get(gameAiModeAtom) === "mock" ? { clientForTurn: (turnRng: RngFn) => withThinking(createMockAiClient(turnRng), set) } : {}),
@@ -1149,8 +1175,8 @@ export const confirmEarlyAssassinationAtom = atom(null, (get, set) => {
   set(thinkingAtom, EMPTY_THINKING);
   set(errorSourceAtom, null);
   set(gameStateAtom, next);
-  const { memory, history } = get(checkpointAtom) ?? {};
-  set(checkpointAtom, { state: next, batch: null, history,
+  const { memory, history, experience } = get(checkpointAtom) ?? {};
+  set(checkpointAtom, { state: next, batch: null, history, experience,
     ...(memory ? { memory: rewindMemory(memory, get(decisionsAtom).length) } : {}) });
   // The driver persists its new checkpoint before asking the assassin for a target.
   set(runStatusAtom, "ready");
@@ -1230,6 +1256,8 @@ export const resetGameAtom = atom(null, (get, set) => {
   set(rngAtom, null);
   set(gameSessionIdAtom, null);
   set(gameUserLlmConfigAtom, null);
+  set(experienceLibraryAtom,undefined);
+  set(learningSessionAtom,null);
   set(checkpointAtom, null);
   set(activeGameIdAtom, null);
   set(runStatusAtom, "idle");

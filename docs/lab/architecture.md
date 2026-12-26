@@ -76,3 +76,9 @@ Runs 的 Experiment Usage 通过 GET /api/usage 从本地请求记录汇总，�
 - Project → Settings → Environment Variables 中核对系统变量访问开关。若关闭，需由项目管理员启用 Enable access to System Environment Variables 才能获得完整判断信息。不要手填固定 SHA。
 - 在未来正常的 Git 部署中观察日志。首次引入本配置涉及产品文件，会继续构建。后续同分支只有 Lab 文件变化且历史可验证时，预期有 Skipping build 日志和 CANCELED 状态。产品或混合改动应继续 pnpm build。exp/** 禁止自动部署，不能在该分支验证线上跳过日志。
 - .vercelignore 控制上传文件。Git 部署是否执行构建由独立判断控制。取消的部署仍可能占用部署配额。Dashboard 变量、非 Git 配置变更不会出现在 Git 差异中，如需单独发布应检查实际构建记录。
+
+## Phase 4B 本地工作台
+
+React 使用 Hash 路由，同源访问管理 API。语言偏好在 localStorage，配置草稿在 sessionStorage，筛选、页码和选中尝试在 URL。读取请求在视图变化时取消，聚焦和恢复联网时刷新。活动进度轮询支持多标签页观察。启动类操作由服务端一次性确认控制。
+
+[浏览器投影](../../lab/server/inspect.ts)负责按种子授权。可信评价与离线复算仍读取独立的研究记录。图表、比较和报告使用同版评价结果，前端只负责单位转换和显示。Playwright 和格式化工具仅在 Lab 开发依赖中。

@@ -38,7 +38,7 @@ pnpm.cmd lab:dev
 - **Pause** 立即停止分配新局，已经开始的游戏正常调用、重试和结算。pausing 时可查看剩余在途数量，仍可能消耗预算。最后一批已全部结束时直接结算。需要演练暂停时可以增加 Mock 种子数。
 - **paused** 表示已安全停下。此时可以关闭服务或启动另一个 Run。暂停和服务离线时间不计入执行耗时。若在 pausing 时强制关闭服务，未结束的运行按中断处理。
 
-- **Cancel Run** 可以取消 running、pausing 和 paused。它停止新请求与游戏，尝试中止在途请求。取消无法撤回供应商已收到的请求。等待 cancelled 状态后再开始下一次运行。取消后只能通过 Run Again 新建运行。
+- **Cancel Run** 可以取消 running、pausing、paused 和 interrupted。它停止新请求与游戏，尝试中止在途请求。取消无法撤回供应商已收到的请求。等待 cancelled 状态后再开始下一次运行。取消后只能通过 Run Again 新建运行。
 - **Resume** 适用于 paused 和 interrupted。重新打开 Runs，查看未完成游戏、已占用预算及 uncertain 请求，确认后继续。Remote 每次恢复都要重新授权。已完成和已明确失败的游戏不会重复执行。中断局从相同开局重跑，可能再次产生费用。没有剩余预算时不能继续需要请求的运行。
 - **Run Again** 用历史快照创建新的 Run，重新拥有整份调用预算。原始 Preset 即使被修改或删除也不会改写历史。执行代码或开局不兼容时不能原地续跑。需要调整预算时从 Setup 创建新的配置。
 - 请求发出前先持久化预算占用。崩溃后无法确认结果的请求继续占用额度，单独显示，不能假定未计费。网络断开时先到 Runs 检查，避免重复授权。
@@ -47,16 +47,18 @@ pnpm.cmd lab:dev
 
 ## 查看实验用量
 
-进入 Runs → Experiment Usage。默认显示全部实验，点击实验名查看各次 Run，再点击 Run 查看 Provider 和请求模型。Refresh usage 可刷新当前用量。Resume 沿用原 Run，Run Again 新增一次运行。Seeds 累加每次计划的种子数，Games 展示完成局数与计划局数，Attempts 包括中断重跑。Reserved 下的 on replays 表示重跑尝试额外占用。
+进入 Usage。可按日期查看趋势、按 Provider 或模型汇总。默认显示全部实验，点击实验名查看各次 Run，再点击 Run 查看 Provider 和请求模型。切换回页面会刷新用量。Resume 沿用原 Run，Run Again 新增一次运行。Seeds 累加每次计划的种子数，Games 展示完成局数与计划局数，Attempts 包括中断重跑。Reserved 下的 on replays 表示重跑尝试额外占用。
 
 From 和 Through 按浏览器本地日期选择，包含结束日。只汇总区间内开始的请求，运行规模显示匹配 Run 的全程数据。用量按实验和运行归属。Token 各列显示已知小计和覆盖数。未知请求仍占预算。没有真实请求时 Token 为 N/A。本页只使用本地数据，不能查询供应商账单、金额或剩余额度。
 
 ## 查看结果和数据
 
-进入稳定状态后，Evaluation 自动计算。先看有效局数、配对覆盖率和警告，再看完整配对与全部有效局。Recalculate 不运行游戏，不修改预算。跨 Run 在 Runs 勾选 2–4 项，指定 Baseline run 并点击 Compare runs。Research export 可以生成单项文件或完整双语研究包。操作见[研究导出与复算](exports.md)。
+进入稳定状态后，在 Results 查看自动评价。先看有效局数、配对覆盖率和警告，再看完整配对与全部有效局。Recalculate 不运行游戏，不修改预算。跨 Run 在 Runs 勾选 2–4 项，指定 Baseline run 并点击 Compare runs。暂停或中断时可导出报告和统计 CSV，终态可生成完整双语研究包。中断后仍可选择取消，保留历史尝试与已占用预算。操作见[研究导出与复算](exports.md)。
 
 完整配对比较只使用两局均有效且满足交换条件的样本。全部有效局还包括不完整配对中正常结束的一局。失败和取消不产生胜负。Self-play 按好坏阵营统计。已提交决策包括自动动作，未提交决策另列。Token 按字段列出已知小计和覆盖数。结果随 Evaluation 模块显示，运行状态和资源始终保留。
 
 配置保存在仓库根目录 `lab-data/presets/`，运行数据库为 `lab-data/runs/lab.sqlite`。如需备份或离线查询，先停止 Lab，再复制整个 runs 目录，保留存在的 WAL 和 SHM 文件。数据库含真实座位身份和动作，按本地研究数据保管。不要公开上传整个目录。
 
 遇到启动冲突请检查是否已有 Lab 服务占用数据目录或端口。确认过期或 Preset 变化时重新检查配置。凭据错误请检查 Lab 专属文件并重启。遇到 storage_error 先检查磁盘空间和目录权限，保留原始文件，避免直接删除数据库。
+
+运行详情可直接收藏 `#runs/{id}/monitor`。同级子页为 results、games、configuration、export。筛选和尝试保留在地址中。另见[结果与检查器](analysis.md)、[跨运行比较](compare.md)及[正式实验前检查](phase-5-checklist.md)。

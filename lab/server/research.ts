@@ -117,7 +117,9 @@ export class Research {
         const data = gameSchema.parse({
           ...g,
           attempts,
-          pair: pair ? { ...pair, gameIds: parse(pair.gameIds), groupAssignments: parse(pair.groupAssignments) } : null,
+          pair: pair
+            ? { ...pair, gameIds: parse(pair.gameIds), groupAssignments: parse(pair.groupAssignments) }
+            : null,
         });
         yield { type: "game", data };
         games++;
@@ -193,25 +195,77 @@ export class Research {
   }
   pairs(id: string, params: unknown) {
     this.ready(id);
-    const { cursor, limit } = z
+    const { cursor, limit, games, outcome } = z
       .strictObject({
         cursor: z.coerce.number().int().nonnegative().default(0),
         limit: z.coerce.number().int().min(1).max(250).default(100),
+        games: z.literal("1").optional(),
+        outcome: z.enum(["A", "B", "split", "incomplete"]).optional(),
       })
       .parse(params);
-    const { seedStart, seedCount } = this.input(id).snapshot.experiment;
-    const stop = this.runs.get(id).pairCount ? Math.min(cursor + limit, seedCount) : 0;
+    const { seedStart } = this.input(id).snapshot.experiment;
+    const planned = this.runs.get(id).pairCount;
+    const itemsFilter = " FROM evaluation_pairs WHERE runId=? AND json_extract(data,'$.outcome') IS ?";
+    let total = planned;
+    let seeds: number[] = [];
+    if (outcome === "incomplete") {
+      // A pause during plan generation leaves trailing seeds with no stored pair.
+      const finished = this.db.all<{ seed: number }>(
+        "SELECT seed FROM evaluation_pairs WHERE runId=? AND json_extract(data,'$.outcome') IS NOT 'incomplete' ORDER BY seed",
+        id,
+      );
+      total -= finished.length;
+      let next = seedStart + cursor;
+      for (const { seed } of finished) {
+        if (seeds.length === limit) break;
+        while (next < seed && seeds.length < limit) seeds.push(next++);
+        next++;
+      }
+      while (next < seedStart + planned && seeds.length < limit) seeds.push(next++);
+    } else if (outcome) {
+      total = this.db.one<{ n: number }>("SELECT count(*) n" + itemsFilter, id, outcome)!.n;
+      seeds = this.db
+        .all<{
+          seed: number;
+        }>("SELECT seed" + itemsFilter + " ORDER BY seed LIMIT ? OFFSET ?", id, outcome, limit, cursor)
+        .map((r) => r.seed);
+    } else {
+      for (let i = cursor; i < Math.min(cursor + limit, planned); i++) seeds.push(seedStart + i);
+    }
     const items: PairResult[] = [];
-    for (let i = cursor; i < stop; i++) {
-      const seed = seedStart + i;
-      const row = this.db.one<{ data: string }>("SELECT data FROM evaluation_pairs WHERE runId=? AND seed=?", id, seed);
+    for (const seed of seeds) {
+      const row = this.db.one<{ data: string }>(
+        "SELECT data FROM evaluation_pairs WHERE runId=? AND seed=?",
+        id,
+        seed,
+      );
       items.push(
         row
           ? parse(row.data)
           : { seed, pairId: "pair-" + seed, gameIds: [], reasons: ["not_generated"], outcome: "incomplete" },
       );
     }
-    return { items, nextCursor: stop && stop < seedCount ? stop : null };
+    return {
+      items: games
+        ? items.map((p) => {
+            const summaries = this.runs.records(id, "games", { pairId: p.pairId }).items;
+            const verified =
+              !p.reasons.length &&
+              summaries.length === 2 &&
+              summaries.every((g) => g.status === "completed" && g.seed === p.seed);
+            const seats = verified
+              ? this.db.all<{ seat: number; faction: string; role: string }>(
+                  "SELECT seat,faction,role FROM players WHERE runId=? AND gameId=? ORDER BY seat",
+                  id,
+                  p.gameIds[0]!,
+                )
+              : [];
+            return { ...p, games: summaries, seats };
+          })
+        : items,
+      total,
+      nextCursor: cursor + limit < total ? cursor + limit : null,
+    };
   }
   schedule(id: string) {
     const revision = this.revision(id);

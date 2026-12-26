@@ -1,3 +1,5 @@
+import {trend} from "../server/usage";
+import {inspect,recordsView} from "../server/inspect";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
@@ -408,6 +410,8 @@ it("continues real retries during pause, requires new approval, and accounts acr
   manager=open(transport);
   expect(()=>resume(id)).toThrow("charges");
   expect(sends).toBe(p.reserved);
+  expect(inspect(manager,id,"game-1000-1",{}).game.visible).toBe(false);
+  expect(JSON.stringify(recordsView(manager,id,"calls",{}))).not.toContain("reported");
   resume(id,true);
   await manager.idle();
   expect(manager.progress(id)).toMatchObject({status:"completed",completed:4,reserved:sends});
@@ -417,6 +421,11 @@ it("continues real retries during pause, requires new approval, and accounts acr
   await manager.idle();
   expect(second.sourceId).toBe(id);
   const stats=manager.usage().rows[0]!;
+  const daily=trend(manager.db,{zone:"America/Los_Angeles"});
+  expect(daily.days.reduce((s,d)=>s+d.reserved,0)).toBe(sends);
+  expect(manager.usage({groupBy:"provider"}).rows).toMatchObject([{reserved:sends,runs:1}]);
+  expect(manager.usage({groupBy:"globalModel"}).rows).toHaveLength(2);
+  expect(manager.usage({groupBy:"run",runId:id}).rows[0]).toMatchObject({occupied:sends,budget:e.maxApiCalls});
   expect(stats).toMatchObject({runs:2,seeds:4,completed:4,gameAttempts:4,calls:sends,failures:1,
     total:(sends-1)*10,totalKnown:sends-1});
   expect(manager.usage({groupBy:"run"}).rows.length).toBe(2);

@@ -59,6 +59,9 @@ export function compare(studies: Study[], baselineRunId: string) {
       const warnings = new Set<string>();
       for (const { path } of changes) {
         if (path.includes(".model.")) warnings.add("model");
+        if (/\.model\.(temperature|maxTokens|timeoutMs|maxRetries)$/.test(path)) warnings.add("model_parameter");
+        if (path.endsWith(".executionMode")) warnings.add("execution_mode");
+        if (/\.experiment\.(maxApiCalls|concurrency)$/.test(path)) warnings.add("controls");
         if (path.includes(".harness.")) warnings.add("harness");
         if (path.includes("scenario.") || path.endsWith(".missions")) warnings.add("scenario");
         if (path.includes("seed")) warnings.add("seeds");

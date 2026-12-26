@@ -2,7 +2,7 @@
 
 [数据契约](data-model.md) · [配置操作](presets.md) · [开发进度](progress.md)
 
-Phase 4A 计算版本 `4a.1` 实现三个独立模块、16 项指标。见[双语注册信息与记录契约](../../lab/core/research.ts)、[计算入口](../../lab/core/engine.ts)和[前端 API](evaluation-api.md)。Runs 的 Results 保留原执行摘要，正式评价以 Evaluation 为准。Mock 仅验证工程流程。
+Phase 4A 计算版本 `4a.1` 实现三个独立模块、16 项指标。见[双语注册信息与记录契约](../../lab/core/research.ts)、[计算入口](../../lab/core/engine.ts)和[前端 API](evaluation-api.md)。Phase 4B 的 Results 和 Compare 直接使用 Evaluation 结果。Monitor 展示执行摘要。整体效应与运行间差值均以百分点展示，图表保留零值与缺失的区别。见[阅读指南](analysis.md)。Mock 仅验证工程流程。
 
 使用[原始数据](data-model.md)及[脱敏复算记录](exports.md)计算，结果独立持久化。暂停、中断、失败、取消时只报告实际观测的阶段样本。恢复立即撤销旧结果。历史版本缺失的请求解析和 Harness 观测保持未知。
 

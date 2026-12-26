@@ -82,6 +82,19 @@ export class Exports {
       files: JSON.parse(row.data),
     };
   }
+  private async openChecked(path: string, size: number) {
+    const before = checkFile(path);
+    const handle = await open(path, "r");
+    try {
+      const stat = await handle.stat();
+      if (stat.ino !== before.ino || stat.dev !== before.dev || stat.size !== size || stat.nlink !== 1)
+        throw invalid();
+      return handle;
+    } catch (e) {
+      await handle.close();
+      throw e;
+    }
+  }
   async file(id: string, fileId: string) {
     const job = this.get(id);
     const file = job.files.find((f) => f.fileId === fileId);
@@ -91,26 +104,46 @@ export class Exports {
       const info = await lstat(path);
       if (!info.isDirectory() || info.isSymbolicLink()) throw invalid();
     }
-    const path = join(dir, file.name);
-    const before = checkFile(path);
-    const handle = await open(path, "r");
+    // A bookmarked file ID may predate both the latest evaluation and the export policy.
+    const manifest = job.files.find((f) => f.name === "manifest.json");
+    if (!manifest) throw invalid();
+    const meta = await this.openChecked(join(dir, manifest.name), manifest.bytes);
+    const handle = await this.openChecked(join(dir, file.name), file.bytes).catch(async (e) => {
+      await meta.close();
+      throw e;
+    });
     try {
-      const stat = await handle.stat();
-      if (stat.ino !== before.ino || stat.dev !== before.dev || stat.size !== file.bytes || stat.nlink !== 1)
-        throw invalid();
+      const { runs, scope, options } = JSON.parse(await meta.readFile("utf8"));
+      const { runIds } = exportSchema.parse(options);
+      if (runs.length !== runIds.length) throw invalid();
+      for (const runId of runIds) {
+        const source = runs.find((r: { runId: string }) => r.runId === runId);
+        const current = this.research.ready(runId);
+        if (current.revision !== source?.revision || current.generatedAt !== source.generatedAt) throw invalid();
+        if (
+          scope !== "statistics" &&
+          !["completed", "failed", "cancelled"].includes(this.research.input(runId).status)
+        )
+          throw invalid();
+      }
       return { file, stream: handle.createReadStream() };
     } catch (e) {
       await handle.close();
       throw e;
+    } finally {
+      await meta.close();
     }
   }
   create(raw: unknown) {
     const options = exportSchema.parse(raw);
     const comparison = this.compare(options.runIds, options.baselineRunId);
+    const limited = comparison.studies.some((s) => s.run.status === "paused" || s.run.status === "interrupted");
+    if (limited && (options.format === "jsonl" || options.format === "bundle"))
+      throw new InvalidConfig("Finish or cancel the run before exporting raw records.");
     const id = randomUUID();
     this.research.db.write("INSERT INTO exports VALUES(?,'pending','[]')", id);
     this.tail = this.tail
-      .then(() => this.build(id, options, comparison))
+      .then(() => this.build(id, options, comparison, limited))
       .catch(() => {
         this.research.db.write("UPDATE exports SET status='failed' WHERE exportId=?", id);
       });
@@ -119,7 +152,7 @@ export class Exports {
   idle() {
     return this.tail;
   }
-  private async build(id: string, options: ExportOptions, data: Comparison) {
+  private async build(id: string, options: ExportOptions, data: Comparison, limited: boolean) {
     this.research.db.write("UPDATE exports SET status='running' WHERE exportId=?", id);
     checkDir(this.root);
     checkDir(this.base);
@@ -136,8 +169,13 @@ export class Exports {
         if (bundle || format === "markdown") await write("report-" + lang + ".md", report(data, lang, false));
       }
       if (bundle || format === "csv" || format === "jsonl") {
-        await exportData(dir, format, data, this.research, this.safe);
-        await write("dictionary.md", dictionary);
+        await exportData(dir, format, data, this.research, this.safe, limited);
+        await write(
+          "dictionary.md",
+          limited
+            ? "Statistics only · 仅统计数据。No per-seat or raw records. 不含逐座位及原始记录。"
+            : dictionary,
+        );
         await write("metrics.json", json(registry));
       }
       if (bundle || format === "jsonl") {
@@ -152,6 +190,7 @@ export class Exports {
         "manifest.json",
         json({
           schemaVersion: 1,
+          scope: limited ? "statistics" : "full",
           evaluationVersion: version,
           options,
           runs: data.studies.map(({ result: r }) => ({
@@ -168,7 +207,13 @@ export class Exports {
         names.unshift("research.zip");
       }
       const files = names.map((name) => ({ fileId: randomUUID(), name, bytes: checkFile(join(dir, name)).size }));
-      for (const { run } of data.studies) if (this.research.revision(run.runId) !== run.revision) throw invalid();
+      for (const { run } of data.studies)
+        if (
+          this.research.revision(run.runId) !== run.revision ||
+          this.research.ready(run.runId).generatedAt !==
+            data.studies.find((s) => s.run.runId === run.runId)!.result.generatedAt
+        )
+          throw invalid();
       checkDir(this.root);
       checkDir(this.base);
       checkDir(dir);

@@ -82,3 +82,9 @@ for (const games of manager.batches(runId, "games", { limit: 100 })) {
 - 已知 Token 分别求和，全部缺失为 null。输入与输出都有值时可推导缺失总量，标记 totalDerived。usageComplete 表示三个字段均可用。覆盖率分子为 inputKnown、outputKnown、totalKnown 或 completeKnown，分母为 reserved。零分母显示 N/A。Mock 请求为 0。
 - 请求 parseStatus 为 valid、invalid_json、invalid_action 或 null。completed 只代表传输及消息结构成功。模型动作解析成功后仍可能触发 rescue。旧版、传输失败或解析前中断的请求不推断解析结果。
 - 对抗评价只用完整交换配对。全部有效局另列。累计资源涵盖所有尝试。旧摘要按已提交动作计算，正式可靠性按实际响应与校验事件计算。详见[评价规范](evaluation.md)、[接口](evaluation-api.md)和[数据字典](exports.md)。
+
+## Phase 4B 查询边界
+
+继续使用 SQLite v3 和现有关系，无需新索引迁移。上文的原始类型供服务端使用。浏览器读取单局、尝试、事件、决策、请求和观测时经过字段白名单。决策标识以关系列为准，兼容旧版非 UUID 尝试。没有采集到的历史数据保持未知。
+
+自对弈需要一局终结，对抗需要相同 Run 和种子的两局均终结。完成、失败、取消算终结。只对已完成局开放座位真值，失败和中断尝试不开放私有投票动作。未开放时身份列表为空，决策的玩家、类型及关联模型等字段可能为空。未结算投票始终隐藏。当前运行或可恢复运行覆盖的同人数未完成种子，在配置预览中也隐藏座位。已看到的启动前预览、已下载文件和直接读库不受浏览器限制。

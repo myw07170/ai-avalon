@@ -97,7 +97,8 @@ it("restricts origins, protects stored models and excludes secrets from API, exp
   await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
   const addr = server.address();
   if (!addr || typeof addr === "string") throw new Error("Missing address");
-  server.on("request", createApi({ root, envFile, port: addr.port }));
+  const api=createApi({ root, envFile, port: addr.port }); server.on("request",api);
+  try {
   const origin = "http://127.0.0.1:" + addr.port;
   async function request(path: string, data?: unknown, source = origin, header = "1") {
     const response = await fetch(origin + path, { method: data ? "POST" : "GET",
@@ -129,5 +130,5 @@ it("restricts origins, protects stored models and excludes secrets from API, exp
   expect(JSON.parse(body).credentialsReady).toBe(true);
   const r = resolveExperiment(store.read().catalog, experiment);
   expect(JSON.stringify(r.snapshot)).not.toContain(marker);
-  expect(JSON.parse(body).snapshot).toEqual(r.snapshot);
+  expect(JSON.parse(body).snapshot).toEqual(r.snapshot); }finally{await api.close()}
 });

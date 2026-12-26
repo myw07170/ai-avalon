@@ -1,3 +1,4 @@
+import {inspect} from "../server/inspect";
 import { it,expect } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -52,6 +53,8 @@ it("upgrades v1 in place without fabricating observations or changing the histor
         expect(m.records(id,"attempts").items[0]).toMatchObject({attemptIndex:null,result:null});
         expect(m.records(id,"segments").items).toEqual([]);
         expect(m.progress(id).reserved).toBe(1);
+        const legacy=inspect(m,id,"game-1000-1",{attempt:"old"});
+        expect(legacy.decisions[0]).toMatchObject({decisionId:"d",kind:"VOTE",committedAction:null,history:null,calls:[{totalTokens:8}]});
         expect(()=>m.prepare({operation:"rerun",sourceId:id})).not.toThrow();
       } finally {await m.close();}
     }

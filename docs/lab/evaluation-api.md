@@ -28,7 +28,7 @@
 - value 的 rate 为 0–1，界面乘 100。count、calls、tokens 和 ms 保持原单位。sampleSize 是实际样本量，比例及每局平均保留 numerator、denominator。coverage 是独立的比例对象，不能替代分母。confidence95 是上下界数组或 null。effect.value 和区间为 −1 至 1 的差值，展示时乘 100 并标注百分点。
 - available 正常，partial 表示已知小计或覆盖不全，unavailable 数据不足，not_applicable 不适用，disabled 关闭。后面三者不画零值柱。关闭项跳过展示。具体分母和统计限制见[评价规范](evaluation.md)。
 - observations 的 history、memory、reflection、experience 数值为合计，后缀 Known 为对应观测数，二者相除得到均值或布尔真值比例。枚举按字段名和类别计数，observed 表示存在回调记录。经验开关即便关闭也会记录，eligibleKnown 等缺省表示无回调计数。Reflection 仅适用于相关 Harness，覆盖率参照全部非自动决策。actions 按 committed、uncommitted 拆分。errors、parse 和 requests 是分类计数。
-- 配对 outcome 为 A、B、split、incomplete 或 null。下钻使用已有 games/{gameId}、attempts、decisions、telemetry、calls 和 gameEvents 接口。过滤与分页见[原始数据契约](data-model.md)。逐座位身份、原始动作和事件只供可信管理员使用。
+- 配对 outcome 为 A、B、split、incomplete 或 null。下钻使用已有 games/{gameId}、attempts、decisions、telemetry、calls 和 gameEvents 接口。过滤与分页见[原始数据契约](data-model.md)。浏览器返回值受[按种子授权](data-model.md#phase-4b-查询边界)限制。
 
 ## 比较与导出
 
@@ -45,3 +45,18 @@ const job = await api<ExportJob>("exports", "POST", {
 比较选择 2–4 个互异的稳定 Run，导出允许 1–4 个。baselineRunId 必须在选项内。studies 保留每个 Run 的独立快照和结果。changes 提供路径及前后值，warnings 标明模式、场景、种子、版本、模型、Harness、样本与质量差异。deltas 按同键同版本对齐，delta 为当前减基准的原单位差值。自对弈与对抗的分组含义不一致时跳过分组差值。跨运行只作描述性比较。
 
 format 可选 html、markdown、csv、jsonl、bundle。language 为 zh 或 en，默认 zh。完整包含双语。按 exportId 轮询 pending、running 至 ready 或 failed，重新生成需重新 POST。files 的 fileId、name、bytes 用于下载和展示。参考 [Runs 操作实现](../../lab/web/Research.tsx)和[文件字典](exports.md)。
+
+## 工作台查询
+
+以下均为 GET，page 从 0 开始，原始记录的 cursor 接口继续可用。
+
+| 路径 | 参数与返回 |
+| --- | --- |
+| /runs | search、status（含 active、recoverable）、mode、execution、model、from、to、sort、page。model 精确匹配冻结模型 ID，execution 区分实际执行方式。返回总数 |
+| /runs/{id}/games/search | seed、pairId、status、winner、reason、group（获胜组）、flag、fallback、rescue、page。返回总数、两阵营配置和异常 |
+| /runs/{id}/inspect/{gameId} | attempt、decision 可选。默认最近尝试，拒绝来自其他局或尝试的标识。含时间线和交换局链接 |
+| /runs/{id}/evaluation/pairs | games=1 附加局摘要和有效完整配对的座位。支持 outcome（A、B、split、incomplete）、cursor、limit，返回筛选总数 |
+| /usage | groupBy 增加 provider、globalModel。区间只统计区间内开始的请求，预算按整个 Run 解释 |
+| /usage/trend | from、to、zone。返回合计及按指定时区分组的有请求日期，默认 UTC |
+
+日期使用带时区的 ISO 时间，左闭右开。导出限制与文件范围见[导出权限](exports.md)。

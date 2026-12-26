@@ -1,0 +1,168 @@
+import { chromium } from "@playwright/test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { start } from "../.cache/api/start.mjs";
+const cache = resolve(".cache", "phase-4b");
+mkdirSync(cache, { recursive: true });
+const root = mkdtempSync(join(cache, "flows-")),
+  envFile = join(root, "test.env"),
+  port = 5190;
+const origin = "http://127.0.0.1:" + port,
+  marker = "virtual-credential-browser-1218";
+writeFileSync(envFile, "LAB_QWEN_API_KEY=" + marker + "\nLAB_QWEN_BASE_URL=https://sandbox.invalid/v1");
+let browser,
+  server,
+  calls = 0;
+const models = new Set(),
+  errors = [],
+  original = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  if (!String(url).startsWith("https://sandbox.invalid/")) throw Error("External HTTP disabled");
+  const { model } = JSON.parse(init.body);
+  models.add(model);
+  calls++;
+  if (calls === 1) return new Response("{}", { status: 503 });
+  await new Promise((resolve) => setImmediate(resolve));
+  const content =
+    calls <= 5
+      ? "bad-json"
+      : JSON.stringify({
+          team: [1],
+          statement: "Team proposal",
+          content: "Public statement",
+          approve: true,
+          success: true,
+          targetId: 1,
+          reasoning: "private-test-value",
+        });
+  return Response.json({
+    model,
+    choices: [{ message: { content } }],
+    usage: calls % 4 ? { prompt_tokens: 14, completion_tokens: 6 } : undefined,
+  });
+};
+try {
+  server = await start({ root, envFile, port });
+  browser = await chromium.launch({ channel: "chromium" });
+  const page = await browser.newPage({
+    locale: "zh-CN",
+    viewport: { width: 1440, height: 940 },
+    reducedMotion: "reduce",
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("response", async (r) => {
+    if (
+      r.url().includes("/api/") &&
+      /virtual-credential-browser|private-test-value/.test(await r.text().catch(() => ""))
+    )
+      errors.push("private data");
+  });
+  const click = (name) => page.getByRole("button", { name, exact: true }).click();
+  const field = (name) => page.getByLabel(name, { exact: true });
+  const shot = (name) => page.screenshot({ path: join(cache, name + ".png"), fullPage: true });
+  const get = async (path) => {
+    const response = await page.request.get(origin + "/api/" + path, { headers: { "x-avalon-lab": "1" } });
+    assert.equal(response.status(), 200, path);
+    return response.json();
+  };
+  await page.goto(origin);
+  await page.getByText("快速开始", { exact: true }).waitFor();
+  await click("English");
+  await click("Models & Providers");
+  for (const model of ["alpha", "beta"]) {
+    await click("+ New model");
+    await field("Name").fill(model);
+    await field("Preset ID").fill(model);
+    await field("Model ID").fill("virtual-" + model);
+    await click("Save Preset");
+    await page
+      .getByText("virtual-" + model, { exact: true })
+      .first()
+      .waitFor();
+  }
+  async function run(preset, remote) {
+    await click("Dashboard");
+    await page.getByRole("button", { name: preset }).click();
+    await field("Seed count").fill("1");
+    if (remote) {
+      await field("Group A model").selectOption("alpha");
+      await field("Group B model").selectOption("beta");
+    }
+    await click("Preview Plan");
+    await page.locator("article.preview").first().waitFor();
+    assert.equal(calls, 0);
+    await click("Start Experiment");
+    const modal = page.getByRole("dialog");
+    if (remote) {
+      await modal.getByRole("checkbox").check();
+      assert.equal(calls, 0);
+    }
+    await modal.getByRole("button", { name: "Start Experiment" }).dblclick();
+    await page.waitForURL(/runs\/.+\/monitor/);
+    await page.locator(".heading .badge.ok").waitFor({ timeout: 90000 });
+    const id = new URL(page.url()).hash.split("/")[1];
+    await page.locator(".tabs a[href$=results]").click();
+    await page.locator(".research").waitFor();
+    const job = await get("runs/" + id + "/evaluation");
+    assert.equal(job.result.quality.valid, remote ? 2 : 1);
+    return id;
+  }
+  const one = await run(/Self-play Baseline/, false);
+  const two = await run(/Model Comparison Template/, true);
+  assert.equal(models.size, 2);
+  assert.equal((await get("runs")).total, 2);
+  const summary = (await get("runs/" + two + "/evaluation")).result;
+  assert(summary.quality.warnings.includes("partial_tokens"));
+  assert.equal(summary.observations[0].resources.all.reserved, calls);
+  assert(summary.metrics.some((m) => m.id === "R05" && m.value > 0));
+  await click("中文");
+  await click("效率");
+  await shot("efficiency-zh");
+  await click("可靠性");
+  await shot("reliability-zh");
+  await click("用量统计");
+  await click("供应商");
+  await page.getByText("qwen-plan", { exact: true }).first().waitFor();
+  await shot("usage-zh");
+  await click("模型");
+  await page.getByText("virtual-alpha", { exact: true }).first().waitFor();
+  await page.goto(origin + "/#compare?ids=" + one + "," + two + "&baseline=" + two);
+  await page.getByText(/混合了 Mock/).waitFor();
+  await shot("compare-zh");
+  await page.getByLabel("基准运行").selectOption(one);
+  await page.reload();
+  await page.getByText(/混合了 Mock/).waitFor();
+  assert.equal(await page.getByLabel("基准运行").inputValue(), one);
+  await click("实验总览");
+  await page.locator(".runline").first().waitFor();
+  await shot("dashboard-zh");
+  for (const route of [
+    "usage",
+    "compare?ids=" + one + "," + two,
+    "runs/" + two + "/games",
+    "runs/" + two + "/games/game-1000-1",
+    "runs/" + two + "/results?view=2",
+    "runs/" + two + "/export",
+    "runs/" + two + "/configuration",
+  ]) {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.goto(origin + "/#" + route);
+    await page.locator("main section.panel").first().waitFor();
+    if (route.endsWith("results?view=2")) {
+      await page.locator(".pairline").first().waitFor();
+      await shot("mobile-pairs-zh");
+    }
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route);
+  }
+  assert.deepEqual(errors, []);
+  console.log(
+    "UI modes verified · Self-play, virtual Model vs Model · Chinese locale, mixed comparison, budget and coverage",
+    calls,
+  );
+} finally {
+  globalThis.fetch = original;
+  await browser?.close();
+  await server?.close();
+  rmSync(root, { recursive: true, force: true });
+}

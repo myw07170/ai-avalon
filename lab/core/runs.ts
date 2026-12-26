@@ -55,11 +55,12 @@ export interface Results {
   resources: Resources; elapsedMs: number;
 }
 
-export type UsageGroup = "experiment" | "run" | "model";
+export type UsageGroup = "experiment" | "run" | "model" | "globalModel" | "provider";
 export interface UsageQuery {
   groupBy?:UsageGroup; experimentId?:string; runId?:string; from?:string; to?:string; page?:number;
 }
 export interface UsageRow extends Resources {
+  budget:number;occupied:number;
   experimentId:string; name:string; runId:string|null; createdAt:string|null;
   providerProfileId:string|null; requestedModel:string|null;
   runs:number; seeds:number; planned:number; completed:number; gameAttempts:number;

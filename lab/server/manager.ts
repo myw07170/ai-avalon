@@ -213,7 +213,7 @@ export class Manager extends Reports {
     if (this.active?.id === id) this.stop(this.active,"user_cancelled");
     else {
       const run=this.get(id);
-      if (run.status==="paused") {
+      if (run.status==="paused" || run.status==="interrupted") {
         settle(this.db,id,"cancelled","user_cancelled",run.elapsedMs);
         this.summarize(id);
         this.autoEvaluate(id);

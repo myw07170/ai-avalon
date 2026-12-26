@@ -58,6 +58,7 @@ export async function exportData(
   comparison: Comparison,
   research: Research,
   safe: (value: unknown) => void,
+  limited: boolean,
 ) {
   const files = new Map<string, Output>();
   const csv = format === "csv" || format === "bundle";
@@ -78,7 +79,8 @@ export async function exportData(
   try {
     if (csv)
       for (const [name, keys] of Object.entries(columns))
-        await (await create(name + ".csv")).write(keys.split(" ").join(",") + "\r\n");
+        if (!limited || ["runs", "metrics", "pairs", "resources", "observations", "comparison"].includes(name))
+          await (await create(name + ".csv")).write(keys.split(" ").join(",") + "\r\n");
     const stream = json ? await create("records.jsonl") : null;
     for (const { run, result } of comparison.studies) {
       const { runId } = run;
@@ -119,6 +121,7 @@ export async function exportData(
           await yieldTurn();
         }
       }
+      if (limited) continue;
       let groups = new Map<number, string>();
       for await (const record of research.records(runId, result.revision)) {
         safe(record);

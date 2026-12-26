@@ -1,5 +1,11 @@
 # 研究报告、数据包与离线复算
 
+## 导出权限
+
+活动 Run 等待稳定后再导出。任一选中运行暂停或中断时，HTML、Markdown 可分别选中文或英文，CSV 只生成 runs、metrics、pairs、resources、observations、comparison 六类统计表。JSONL、完整 CSV 和 ZIP 需要所有运行均已完成、失败或取消。取消会永久结束续跑，谨慎操作。
+
+manifest.json 中 scope 为 statistics 或 full。发布前及下载时校验 Run 修订和评价生成时间，旧下载链接可能失效。恢复、取消或重算后重新生成，保留旧文件作为当时快照。浏览器刷新后核对所选基准和文件名。含真实身份的包仅供可信研究者离线保存。
+
 ## 生成和阅读
 
 在 Runs 打开稳定的 Run，或勾选 2–4 个 Run 并完成比较。Research export 选择格式，点击 Generate export。文件在仓库根目录 `lab-data/exports/<exportId>/`，也可通过页面下载。已发布文件保留生成时的修订，不随 Resume 或 Recalculate 改写。若生成途中恢复执行，请在下次稳定状态重新导出。

@@ -30,7 +30,7 @@ function parameters(m: Model) {
   const { providerProfileId, model, maxRetries, maxTokens, timeoutMs, temperature } = m;
   return { providerProfileId, model, maxRetries, maxTokens, timeoutMs, temperature };
 }
-function compare(a: ResolvedGroup, b: ResolvedGroup, expected: string[]) {
+export function compare(a: ResolvedGroup, b: ResolvedGroup, expected: string[]) {
   const diff: Difference[] = [];
   function visit(left: unknown, right: unknown, path: string, display = false) {
     if (left === right) return;
@@ -90,7 +90,7 @@ export function resolveExperiment(catalog: Catalog, input: unknown, statuses: Pr
     }
   }
   if (remote && missing.size) warnings.push([...missing].join(", ") + " is not configured. Remote execution is blocked.");
-  if (!remote && groupA.provider.provider !== "mock") warnings.push("Mock simulates decisions offline. Selected models will not be called.");
+  if (!remote && [groupA,groupB].some(g=>g && g.provider.provider !== "mock")) warnings.push("Mock simulates decisions offline. Selected models will not be called.");
   const snapshot = immutable({ schemaVersion: 1 as const, experiment, scenario, missions: rules.missions, evaluation, groupA, groupB });
   return { snapshot, diff, errors, warnings, credentialsReady: remote && !missing.size && !errors.length,
     gameCount: experiment.seedCount * (groupB ? 2 : 1), pairCount: groupB ? experiment.seedCount : 0 };

@@ -6,8 +6,8 @@ import { usageSchema } from "./evaluation";
 
 const count = z.int().nonnegative();
 const duration = z.number().nonnegative().nullable();
-export const statusSchema = z.enum(["planned", "running", "completed", "failed", "cancelled"]);
-type Status = z.infer<typeof statusSchema>;
+export const statusSchema = z.enum(["planned", "running", "completed", "failed", "cancelled", "interrupted"]);
+export type Status = z.infer<typeof statusSchema>;
 type GroupId = "A" | "B";
 type Assignment = Record<Team, GroupId>;
 export interface ExperimentRecord {
@@ -35,12 +35,16 @@ export interface PlayerRecord extends Pick<Player, "role"> {
   groupId: GroupId; personaId: string; modelPresetId: string; harnessPresetId: string;
 }
 export interface LabDecision extends Pick<DecisionRecord, "playerId" | "kind" | "missionIndex" | "auto"> {
+  gameAttemptId: string; commitIndex: number | null; startedAt: string; finishedAt: string | null;
+  errorCategory: string | null;
   gameId: string; decisionId: string; status: Status; proposalAttempt: number | null;
   committedAction: DecisionRecord["action"] | null; source: "auto" | "remote" | "mock";
   fallback: boolean | null; rescued: boolean | null; legalityChecked: boolean | null;
   maxRetries: number; attempts: number | null; latencyMs: number | null;
 }
 export const callSchema = z.strictObject({
+  startedAt: z.string().optional(), finishedAt: z.string().nullable().optional(),
+  totalDerived: z.boolean().optional(), uncertain: z.boolean().optional(),
   callId: z.string().min(1), decisionId: z.string().min(1), providerProfileId: z.string().min(1),
   requestedModel: z.string().min(1), actualModel: z.string().nullable(), attemptIndex: count,
   ...usageSchema.shape, latencyMs: duration, status: statusSchema.exclude(["planned"]),

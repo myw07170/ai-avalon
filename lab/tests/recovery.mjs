@@ -1,0 +1,86 @@
+// Exercise real process death after durable reservation and before a response.
+import { strict as assert } from "node:assert";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import { start } from "../.cache/api/start.mjs";
+
+const port = 5188;
+const origin = "http://127.0.0.1:"+port;
+const options = root => ({root,port,envFile:join(root,"test.env")});
+const marker = "virtual-recovery-credential";
+async function request(path,body,expected=200) {
+  const response = await fetch(origin+"/api/"+path,{headers:{origin,"x-avalon-lab":"1","content-type":"application/json"},
+    method:body ? "POST":"GET",body:JSON.stringify(body)});
+  const text = await response.text();
+  assert(!text.includes(marker));
+  assert.equal(response.status,expected,text);
+  return JSON.parse(text);
+}
+if (process.send) {
+  globalThis.fetch = async () => {
+    process.send("request");
+    return new Promise(()=>{});
+  };
+  await start(options(process.argv[2]));
+  process.send("ready");
+} else {
+  const root = mkdtempSync(resolve(".cache","recovery-"));
+  writeFileSync(options(root).envFile,"LAB_QWEN_API_KEY="+marker+"\nLAB_QWEN_BASE_URL=https://example.invalid/v1");
+  const child = fork(new URL(import.meta.url),[root],{windowsHide:true});
+  const exit = once(child,"exit");
+  const original = globalThis.fetch;
+  let server;
+  try {
+    const message = async () => (await once(child,"message",{signal:AbortSignal.timeout(15000)}))[0];
+    assert.equal(await message(),"ready");
+    const {catalog} = await request("catalog");
+    const model = {...catalog.models[0],id:"test",providerProfileId:"qwen-plan",model:"virtual"};
+    await request("presets/models",model);
+    const experiment = {...catalog.experiments[0],executionMode:"remote",seedCount:1,maxApiCalls:2,
+      groupA:{...catalog.experiments[0].groupA,modelPresetId:"test"}};
+    const {token} = await request("runs/prepare",{operation:"start",experiment});
+    const sent = message();
+    const {runId} = await request("runs",{token,acceptCharges:true},202);
+    assert.equal(await sent,"request");
+    child.kill("SIGKILL");
+    await exit;
+    let calls = 0;
+    globalThis.fetch = (url,init) => {
+      if (String(url).startsWith(origin+"/")) return original(url,init);
+      calls++;
+      return Promise.resolve(Response.json({choices:[{message:{content:"invalid"}}]}));
+    };
+    server = await start(options(root));
+    const path = "runs/"+runId;
+    const progress = await request(path+"/progress");
+    assert.equal(progress.status,"interrupted");
+    assert.equal(progress.reserved,1);
+    assert.equal(progress.uncertain,1);
+    assert.equal(progress.calls,0);
+    assert.equal((await request("runs",{token,acceptCharges:true},202)).runId,runId);
+    const resume = await request("runs/prepare",{operation:"resume",sourceId:runId});
+    await request(path+"/resume",{token:resume.token,acceptCharges:false},400);
+    assert.equal(calls,0);
+    await request(path+"/resume",{token:resume.token,acceptCharges:true},202);
+    let result;
+    for (let i=0;i<100;i++) {
+      result = await request(path+"/progress");
+      if (result.status==="failed") break;
+      await pause(30);
+    }
+    assert.equal(result.reason,"budget_exhausted");
+    assert.equal(result.reserved,2);
+    assert.equal(result.uncertain,1);
+    assert.equal(calls,1);
+    console.log("Forced restart · uncertain reservation retained · explicit resume · budget enforced");
+  } finally {
+    if (child.exitCode===null && child.signalCode===null) child.kill("SIGKILL");
+    await exit;
+    await server?.close();
+    globalThis.fetch = original;
+    rmSync(root,{recursive:true,force:true});
+  }
+}

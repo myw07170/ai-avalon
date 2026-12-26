@@ -11,9 +11,17 @@ export async function start(options: ApiOptions = defaults(process.cwd())) {
       configureServer(vite) {
         vite.middlewares.use("/api", api);
       },
+      async closeBundle() { await api.close(); },
     }],
   });
-  await server.listen();
+  try {
+    api.initialize();
+    await server.listen();
+  } catch (error) {
+    await api.close();
+    await server.close();
+    throw error;
+  }
   server.printUrls();
   return server;
 }

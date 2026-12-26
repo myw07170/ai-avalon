@@ -4,9 +4,10 @@ import type { Experiment } from "../core/presets";
 import { api, copy, errorText, labels, modeNames, Status, type Actions, type Data } from "./shared";
 import { LibraryPage } from "./Library";
 import { Setup } from "./Setup";
+import { RunList, RunPage } from "./Runs";
 import "./style.css";
 
-const pages = ["Dashboard", "Experiment Setup", "Presets", "Models & Providers"] as const;
+const pages = ["Dashboard", "Experiment Setup", "Runs", "Presets", "Models & Providers"] as const;
 type Page = typeof pages[number];
 
 function Dashboard({ data, open }: Actions) {
@@ -17,8 +18,9 @@ function Dashboard({ data, open }: Actions) {
     <div className="heading"><h1>Dashboard</h1>
       <button className="primary" onClick={() => open(copy(experiments[0]!, true))}>+ New experiment</button>
     </div>
+    <RunList recent />
     <section className="panel">
-      <div className="bar"><h2>Lab environment</h2><span className="badge">Local · Configuration only</span></div>
+      <div className="bar"><h2>Lab environment</h2><span className="badge">Local · Mock by default</span></div>
       <div className="counts">{(["harnesses", "models", "scenarios", "experiments"] as const).map(k =>
         <div key={k}><strong>{data.catalog[k].length}</strong>{k === "experiments" ? "Experiment presets" : labels[k]}</div>)}</div>
       <div className="row">{data.providers.map(p => <span key={p.id}>{p.name} <Status provider={p} /></span>)}
@@ -27,10 +29,11 @@ function Dashboard({ data, open }: Actions) {
     <div className="columns">
       <section className="panel">
         <h2>Start from a preset</h2>
-        {experiments.filter(e => !Object.hasOwn(data.modified, e.id)).map(e =>
+        {experiments.filter(e => !Object.hasOwn(data.modified, e.id)).sort((a,b) =>
+          Number(b.id === "reflection-comparison-v1") - Number(a.id === "reflection-comparison-v1")).map(e =>
           <button className="entry" key={e.id} onClick={() => open(e)}>
             <span>{e.name}<small>{modeNames[e.experimentMode]} · {e.groupA.modelPresetId ? e.seedCount + " seeds" : "Select models"}</small></span>
-            <span aria-hidden>→</span>
+            {e.id === "reflection-comparison-v1" && <span className="badge">Try first</span>}<span aria-hidden>→</span>
           </button>)}
       </section>
       <section className="panel"><h2>Recently edited</h2>
@@ -44,7 +47,16 @@ function Dashboard({ data, open }: Actions) {
 }
 
 function App() {
-  const [page, setPage] = useState<Page>("Dashboard");
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const changed = () => { setHash(location.hash); window.scrollTo(0,0); };
+    window.addEventListener("hashchange",changed);
+    return () => window.removeEventListener("hashchange",changed);
+  },[]);
+  const runId = /^#runs\/([a-f0-9-]{36})$/.exec(hash)?.[1];
+  const page = runId ? "Runs" : pages.find(p => route(p) === hash) ?? "Dashboard";
+  function route(p:Page) { return "#" + p.toLowerCase().replaceAll(/[^a-z]+/g,"-"); }
+  function setPage(p:Page) { location.hash = route(p); }
   const [data, setData] = useState<Data>();
   const [initial, setInitial] = useState<Experiment>();
   const [draft, setDraft] = useState<Experiment>();
@@ -79,6 +91,7 @@ function App() {
       {data?.issues.map((issue, i) => <div key={i} role="alert">{issue}</div>)}
       {actions && data ? <>
         {page === "Dashboard" && <Dashboard {...actions} />}
+        {page === "Runs" && (runId ? <RunPage key={runId} id={runId} /> : <RunList />)}
         {page === "Experiment Setup" && <Setup {...actions} initial={initial ?? data.catalog.experiments[0]!}
           remember={setInitial} resumed={draft} keep={setDraft} />}
         {page === "Presets" && <LibraryPage key="all" {...actions} />}

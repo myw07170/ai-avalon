@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Experiment, Group } from "../core/presets";
+import { Launch } from "./Runs";
 import { api, copy, errorText, Field, Json, Metadata, ModelDetails, modeNames, Num, save, Select, Text,
   type Actions, type Data, type Report } from "./shared";
 
@@ -161,14 +162,24 @@ export function Setup({ initial, remember, resumed, keep, data, refresh, notify 
   function saveAs() { setAs(copy(draft)); setSaveError(""); modal.current?.showModal(); }
   const games = draft.seedCount * (draft.groupB ? 2 : 1);
   return <>
-    <div className="heading"><h1>Experiment Setup</h1><button onClick={() => load(copy(experiments[0]!, true))}>+ New experiment</button></div>
+    <div className="heading setupHeading"><h1>Experiment Setup</h1>
+      <div className="row"><button onClick={() => load(copy(experiments[0]!, true))}>+ New experiment</button>
+        <Launch intent={{operation:"start",experiment:draft}} disabled={busy}/>
+      </div>
+    </div>
     <section className="panel grid setup">
       <Select label="Experiment preset" value={original.id} onChange={id => load(experiments.find(e => e.id === id) ?? copy(experiments[0]!, true))}>
         <option value="">Custom experiment</option>
         {experiments.map(e => <option key={e.id} value={e.id}>{e.name} · v{e.version}</option>)}
       </Select>
       {builtin && <small>Built-in preset · Saving creates a user copy.</small>}
-      <Metadata item={draft} editing={!!original.id} update={patch} />
+      <div className="grid three">
+        <Text label="Name" value={draft.name} onChange={name => patch({name})} />
+        <Num label="Seed count" value={draft.seedCount} onChange={seedCount => patch({ seedCount })} />
+        <Select label="Execution mode" value={draft.executionMode} onChange={v => patch({ executionMode: v as Experiment["executionMode"] })}>
+          <option value="mock">Mock</option><option value="remote">Remote</option></Select>
+      </div>
+      {!original.id && <Text label="Preset ID" placeholder="Optional for runs" value={draft.id} onChange={id=>patch({id})}/>}
       <div className="grid three">
         <Select label="Experiment mode" value={mode} onChange={v => changeMode(v as typeof mode)}>
           {Object.entries(modeNames).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -203,22 +214,25 @@ export function Setup({ initial, remember, resumed, keep, data, refresh, notify 
       <GroupPanel title="Group A" mode={mode} value={draft.groupA} update={g => patch({ groupA: { ...draft.groupA, ...g } })} data={data} />
       {draft.groupB && <GroupPanel title="Group B" mode={mode} value={draft.groupB} update={g => patch({ groupB: { ...draft.groupB!, ...g } })} data={data} />}
     </div>
-    <section className="panel grid">
-      <div className="bar"><h2>Plan settings</h2><span className="badge">{Number.isSafeInteger(games) && games > 0 ? games + " games · " + (draft.groupB ? draft.seedCount : 0) + " pairs" : "Invalid seeds"}</span></div>
-      <div className="grid five">
+    <section className="panel grid plan">
+      <div className="bar"><h2>Run settings</h2><span className="badge">{Number.isSafeInteger(games) && games > 0 ? games + " games · " + (draft.groupB ? draft.seedCount : 0) + " pairs" : "Invalid seeds"}</span></div>
+      {draft.executionMode === "mock" ? <p>Offline simulation · Verify your workflow without measuring model ability.</p> :
+        <p className="warning">Remote requests can incur charges. Review the budget before starting.</p>}
+      <details open={draft.executionMode === "remote"}><summary>Advanced settings · {draft.concurrency} concurrent · {draft.maxApiCalls} API calls max</summary>
+      <div className="grid three">
         <Num label="Seed start" min={0} value={draft.seedStart} onChange={seedStart => patch({ seedStart })} />
-        <Num label="Seed count" value={draft.seedCount} onChange={seedCount => patch({ seedCount })} />
         <Num label="Concurrency" value={draft.concurrency} onChange={concurrency => patch({ concurrency })} />
         <Num label="Max API calls" value={draft.maxApiCalls} onChange={maxApiCalls => patch({ maxApiCalls })} />
-        <Select label="Execution mode" value={draft.executionMode} onChange={v => patch({ executionMode: v as Experiment["executionMode"] })}>
-          <option value="mock">Mock</option><option value="remote">Remote</option></Select>
       </div>
+      {original.id && <Text label="Preset ID" value={draft.id} disabled onChange={()=>{}}/>}
+      <Text label="Description" value={draft.description} onChange={description => patch({description})} />
       <Text label="Hypothesis" value={draft.hypothesis ?? ""} onChange={hypothesis => patch({ hypothesis })} />
       {draft.groupB && <Field label="Expected differences · comma-separated field paths">
         <input value={paths} onChange={e => {
           setPaths(e.target.value);
           patch({ expectedDifferences: e.target.value.split(",").map(s => s.trim()).filter(Boolean) });
         }} /></Field>}
+      </details>
     </section>
     <section className="panel" ref={output}>
       <div className="tabs">{["Config Diff", "Resolved Config", ...(report?.preview ? ["Plan Preview"] : [])].map(t =>
@@ -235,10 +249,9 @@ export function Setup({ initial, remember, resumed, keep, data, refresh, notify 
       <span className={"badge " + (error || report?.errors.length ? "warn" : report ? "ok" : "")}>
         {error || report?.errors.length ? "Check configuration" : report ? "Valid configuration" : "Checking…"}</span>
       <button onClick={() => load(original)}>Reset</button>
-      <button onClick={() => void inspect(false, true)}>Validate</button>
       <button onClick={() => void inspect(true, true)}>Preview Plan</button>
       <button disabled={busy} onClick={saveAs}>Save As</button>
-      <button disabled={busy} className="primary" onClick={() => builtin ? saveAs() : void persist(draft, editing)}>Save Preset</button>
+      {!builtin && <button disabled={busy} onClick={() => !draft.id ? saveAs() : void persist(draft, editing)}>Save Preset</button>}
     </div>
     <dialog ref={modal}><h2>Save as new experiment</h2>
       {as && <Metadata item={as} editing={false} update={v => setAs({ ...as, ...v })} />}

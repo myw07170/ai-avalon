@@ -99,6 +99,28 @@ dialog { color:var(--ink); width:min(94%,540px) }
 dialog::backdrop { background:#102c4366 }
 dialog h2 { margin-bottom:16px }
 .end { justify-content:flex-end; margin-top:14px }
+a { color:var(--accent); text-decoration:none; font-weight:600 }
+a:hover { text-decoration:underline }
+.setupHeading { position:sticky; top:0; z-index:2; background:#f4f8fc; padding:12px 0; margin:-12px 0 10px }
+.setupHeading ~ .actions { position:static; box-shadow:none }
+.setupHeading ~ section { scroll-margin-top:120px }
+.plan details { margin:0 }
+.plan details > * + * { margin-top:12px }
+.runRow { display:grid; grid-template-columns:2fr 1.5fr 1fr auto; gap:14px; align-items:center; justify-items:start; padding:14px 0; border-bottom:1px solid var(--line) }
+.runRow:last-child { border:0; padding-bottom:0 }
+.runHeading { margin-top:16px }
+.facts { display:grid; grid-template-columns:minmax(110px,1fr) 2fr; gap:9px 18px; padding-block:16px; border-block:1px solid var(--line) }
+.fact { display:contents }
+.facts dt { color:var(--muted) }
+.facts dt::first-letter { text-transform:uppercase }
+.facts dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums }
+.sample { margin:18px 0 6px }
+.sample h3,.sample table { margin-bottom:8px }
+.sample tr:first-child td:first-child { color:var(--accent); font-weight:bold }
+.sample tr:last-child td:first-child { color:var(--green); font-weight:bold }
+.offline { color:var(--green); background:#e0f6ed; padding:10px; margin-top:14px; border-radius:6px }
+dialog .check { margin-block:14px }
+progress { width:100%; accent-color:var(--accent); height:18px; margin:10px 0 }
 @media (max-width:900px) {
   .five,.three,.counts,.provider { grid-template-columns:repeat(2,1fr) }
   .nav { padding-top:14px }
@@ -108,6 +130,14 @@ dialog h2 { margin-bottom:16px }
   svg { max-width:180px; margin:auto }
 }
 @media (max-width:700px) {
+  .sample table { font-size:.8rem; white-space:normal; text-align:center }
+  .sample td,.sample th { padding:8px 3px; text-align:center; overflow-wrap:normal }
+  .runRow { grid-template-columns:1fr auto; gap:8px }
+  .runRow > div { grid-column:1; grid-row:2 }
+  .setupHeading { gap:8px }
+  .setupHeading .row { width:100%; justify-content:space-between; gap:4px }
+  .setupHeading button { padding-inline:7px }
+  .facts { gap:8px }
   .columns,.two,.library { grid-template-columns:1fr; gap:0 }
   .two { gap:12px }
   .panel { padding:15px }

@@ -9,7 +9,7 @@
 | 入口 | 根目录 Next.js，默认 3000 | lab/web 内的 React + Vite，127.0.0.1:5173 |
 | 安装 | 根 package.json 和 pnpm-lock.yaml | lab 内独立的 package.json、pnpm-workspace.yaml、pnpm-lock.yaml |
 | 服务与数据 | 延用产品的身份、额度、存档、经验和模型服务 | 本地 Node API，配置放在根目录 lab-data/，不连接账号服务 |
-| Harness | 由产品发布选择决定 | 由 Preset 解析并按座位预览，Smoke 单独传给 runGame |
+| Harness | 由产品发布选择决定 | 由 Preset 解析并按座位预览和执行，Smoke 单独传给 runGame |
 
 使用 pnpm 11.2.2。根 workspace 只发现根项目，Lab 自身的 workspace 也只包含自身。根脚本通过 `pnpm --dir lab` 委托。只开发 Lab 时可在 lab 目录直接安装运行，避免根项目的 pnpm 运行前依赖检查。
 
@@ -36,7 +36,15 @@ Smoke 保留进程或 lab/.env.local 的 LAB_LLM_PROVIDER 选择，只接受 moc
 4. POST /api/resolve 和 /api/preview 接受实验 ID 或草稿。解析器校验所有引用，独立解析两组完整参数，区分行为差异与展示字段，深冻结无密钥快照。凭据就绪状态单独返回。服务端只预览前三个种子，完整迭代器可按需生成 N 或 2N 个开局。
 5. 预览使用真实双语人设库、独立随机流和 createGame，在角色确定后用 ROLE_TEAM 和 resolveGameHarnesses 固定分配。可信管理页面可以查看座位表。后续驱动只能按本人 selfId 选择模型，不能将整桌数据、未结算投票或他人记忆传入 Agent。预览不会调用模型、runGame 或持久化 Run。
 
-实验原始数据、数据库、缓存、日志及导出默认留在忽略目录 lab-data/。配置样例、研究文档和审核过的脱敏样例可在数据目录以外单独提交。
+## Phase 3C 运行链路
+
+1. [实验运行指南](running-experiments.md)说明操作流程。POST /api/runs/prepare 接收 start 与实验 ID 或草稿，也支持 resume、rerun 与 sourceId。准备阶段只校验，返回运行摘要和十分钟有效的一次性确认标识。POST /api/runs 或 /api/runs/{id}/resume、rerun 重新校验快照及付费授权。已接受的标识与 Run ID 同事务持久化，重试只返回同一任务。
+2. Node 端 Manager 独占本地数据库，每次执行一个 Run。服务启动识别中断，关闭网页不会触发取消。GET /api/runs?page=0 返回分页历史，追加 /{id} 取详情，/progress 返回计数、运行游戏和最近十条事件，/results 读取独立摘要。POST /api/runs/{id}/cancel 关闭任务入口。Mock 进度每 250 毫秒更新，Remote 每秒一次，终态停止轮询。
+3. [执行器](../../lab/runner/experiment.ts) 接受 Resolution、GameSink、取消控制器和可选服务端连接。按批次保存计划，从同一 planGames 迭代开局。任务池限制同时执行的游戏数。每局独立注入 harnessByPlayer、isolatedRng、clientForTurn 和受限客户端。每批向事件循环让出执行权。任何对局信息都不扩展 AI 请求协议。
+4. Remote 复用 createAiClient。按 selfId 选择模型，在共享 Qwen 队列中取得许可后再启动单次超时。fetchFn 发送前事务扣减预算，响应后只写脱敏字段。禁止自动重定向。预算不足时等待最后的在途请求记录用量，再停止。人工取消中止排队和在途请求。
+5. 采用 Node 24 内置 SQLite、WAL、FULL 同步、外键及独占锁，方便原子预算和跨表恢复。配置仍为 JSON。Git 提交和工作区状态用于追溯，服务构建指纹与冻结快照用于续跑校验。运行记录和中断尝试见[数据契约](data-model.md)。Vite 只向 Web 提供受限目录，凭据只在服务端解析。
+
+实验原始数据、数据库及导出默认留在忽略目录 lab-data/。配置样例、研究文档和审核过的脱敏样例可在数据目录以外单独提交。
 
 ## 正式部署判断
 

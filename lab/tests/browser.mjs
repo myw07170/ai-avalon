@@ -1,5 +1,6 @@
 // Optional browser regression uses the repository's existing Playwright installation.
 import { chromium } from "@playwright/test";
+import { DatabaseSync } from "node:sqlite";
 import { strict as assert } from "node:assert";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { resolve, join } from "node:path";
@@ -17,7 +18,7 @@ const options = { root, envFile, port };
 let server, browser;
 try {
   server = await start(options);
-  browser = await chromium.launch();
+  browser = await chromium.launch({channel:"chromium"});
   const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, acceptDownloads: true });
   page.setDefaultTimeout(6000);
   page.on("pageerror", err => errors.push(err.message));
@@ -71,6 +72,9 @@ try {
   await click("Preview Plan");
   await show("20 games · 10 pairs");
   await show("Qwen Plan is not configured. Remote execution is blocked.");
+  await click("Start Experiment");
+  await page.getByRole("dialog").getByRole("alert").filter({hasText:"LAB_QWEN_API_KEY"}).waitFor();
+  await click("Cancel");
   await page.locator("article.preview").first().waitFor();
   assert.equal(await page.locator("article.preview").count(), 6);
   await image("preview");
@@ -81,10 +85,10 @@ try {
   await click("Save copy");
   await show("Experiment saved");
   await page.reload();
+  await click("Dashboard");
   await page.getByRole("button", { name: /Model trial/ }).click();
   assert.equal(await field("Group B model").inputValue(), "beta");
   await field("Seed count").fill("0");
-  await click("Validate");
   await page.getByRole("alert").filter({ hasText: "seedCount" }).waitFor();
   await click("Reset");
   assert.equal(await field("Seed count").inputValue(), "10");
@@ -92,6 +96,7 @@ try {
   await show("memory.reflection");
   await field("Group A harness").selectOption("baseline-v1");
   await show("context.history.strategy");
+  await page.evaluate(()=>window.scrollTo(0,0));
   await image("setup");
   await click("Presets");
   await click("Copy");
@@ -111,17 +116,69 @@ try {
   await page.locator("input[type=file]").setInputFiles({ name: "custom.json", mimeType: "application/json", buffer: Buffer.from(json) });
   await show("Custom harness");
   await image("presets");
+  await click("Dashboard");
+  await page.getByRole("button",{name:/Reflection Comparison/}).click();
+  await show("memory.reflection");
+  await click("Start Experiment");
+  await dialog.getByText("20 games · 10 pairs").waitFor();
+  await page.screenshot({path:join(cache,"confirmation.png")});
+  assert.equal(await dialog.getByText("10 from 1000").count(),1);
+  await dialog.getByRole("button",{name:"Start Experiment"}).press("Enter");
+  await show("running");
+  const runUrl = page.url();
+  const runId = runUrl.split("/").at(-1);
+  await page.reload();
+  await page.getByRole("progressbar").waitFor();
+  await page.waitForFunction(()=>document.querySelector("progress")?.value>0);
+  await image("progress");
+  await page.getByText("20 / 20 games completed",{exact:true}).waitFor({timeout:90000});
+  await show("10 complete pairs · 0 incomplete");
+  await show("Complete pairs · 20 games");
+  await image("results");
+  await page.reload();
+  await show("Results");
+  await click("Run Again");
+  await dialog.getByRole("button",{name:"Run Again"}).click();
+  await page.waitForURL(url=>url.href!==runUrl && url.hash.startsWith("#runs/"));
+  await click("Cancel Run");
+  await show("cancelled");
+  await show("Results");
+  await click("Runs");
+  await page.locator('a[href="#runs/'+runId+'"]').click();
+  await show("Results");
   await page.goto("about:blank");
   await server.close();
+  const db = new DatabaseSync(join(root,"runs","lab.sqlite"),{readOnly:true});
+  try {
+    const count = sql=>db.prepare(sql).get(runId).n;
+    assert.equal(count("SELECT count(*) n FROM games WHERE runId=? AND winner IS NOT NULL AND winReason IS NOT NULL"),20);
+    assert.equal(count("SELECT count(*) n FROM pairs WHERE runId=? AND status='completed'"),10);
+    assert.equal(count("SELECT count(*) n FROM players WHERE runId=?"),100);
+    assert.equal(count("SELECT count(*) n FROM game_events JOIN game_attempts USING(gameAttemptId) WHERE runId=? AND json_extract(event,'$.kind')='GAME_OVER'"),20);
+    assert.equal(count("SELECT count(*) n FROM llm_calls WHERE runId=?"),0);
+    const summary = JSON.parse(db.prepare("SELECT data FROM run_summaries WHERE runId=?").get(runId).data);
+    assert.equal(count("SELECT count(commitIndex) n FROM decisions JOIN game_attempts USING(gameAttemptId) WHERE runId=?"),summary.decisions);
+    console.log("Reflection results",JSON.stringify(summary));
+  } finally { db.close(); }
   writeFileSync(envFile, "LAB_QWEN_API_KEY=" + marker + "\nLAB_QWEN_BASE_URL=https://example.invalid/v1");
   server = await start(options);
+  await page.goto(runUrl);
+  await show("10 complete pairs · 0 incomplete");
+  await page.setViewportSize({ width:360,height:780 });
+  await image("mobile-results");
+  assert(await page.locator(".sample .scroll").evaluateAll(tables=>tables.every(t=>t.scrollWidth<=t.clientWidth)));
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await page.goto(origin);
   await page.getByRole("button", { name: /Model trial/ }).click();
   await show("Valid configuration");
+  await click("Start Experiment");
+  await dialog.getByRole("checkbox").waitFor();
+  assert(await dialog.getByRole("button",{name:"Start Experiment"}).isDisabled());
+  await click("Cancel");
   await click("Models & Providers");
   await show("Configured");
   await show("test-beta");
-  for (const nav of ["Dashboard", "Experiment Setup", "Presets", "Models & Providers"]) {
+  for (const nav of ["Dashboard", "Experiment Setup", "Runs", "Presets", "Models & Providers"]) {
     await page.setViewportSize({ width: 360, height: 780 });
     await click(nav);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), nav);

@@ -10,7 +10,7 @@ export const maxBytes = 65536;
 export type Library = {
   catalog: Catalog; modified: Record<string, number>; issues: string[];
 };
-function checkDir(path: string) {
+export function checkDir(path: string) {
   const info = lstatSync(path, { throwIfNoEntry: false });
   if (!info) mkdirSync(path);
   else if (info.isSymbolicLink() || !info.isDirectory()) throw new InvalidConfig("Unsafe preset directory.");

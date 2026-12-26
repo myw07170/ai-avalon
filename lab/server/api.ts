@@ -8,6 +8,7 @@ import { previewPlan } from "../core/plan";
 import { metrics } from "../core/evaluation";
 import { maxBytes, PresetStore } from "./store";
 import { providerContext } from "./providers";
+import { Manager } from "./manager";
 
 export interface ApiOptions { root: string; envFile: string; port: number }
 export function defaults(dir: string): ApiOptions {
@@ -34,10 +35,13 @@ async function json(req: IncomingMessage) {
 export function createApi({ root, envFile, port }: ApiOptions) {
   const host = "127.0.0.1:" + port;
   const origin = "http://" + host;
-  const { statuses, assertSafe } = providerContext(envFile);
+  const provider = providerContext(envFile);
+  const { statuses, assertSafe } = provider;
   const store = new PresetStore(root, assertSafe);
+  let manager: Manager | undefined;
+  const runs = () => manager ??= new Manager(root, () => store.read().catalog, provider);
   const library = () => ({ ...store.read(), providers: statuses, roleOptions, metrics });
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     function send(code: number, body: unknown) {
       const content = JSON.stringify(body);
       res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
@@ -51,11 +55,38 @@ export function createApi({ root, envFile, port }: ApiOptions) {
       return send(403, { error: "Local Lab requests only." });
     try {
       const path = req.url;
+      if (path?.startsWith("/runs")) {
+        const list = /^\/runs(?:\?page=(\d{1,7}))?$/.exec(path);
+        if (method === "GET" && list) return send(200,runs().list(Number(list[1] ?? 0)));
+        const match = /^\/runs\/([0-9a-f-]{36})(?:\/(progress|results|resume|cancel|rerun))?$/.exec(path);
+        if (method === "GET" && match) {
+          const id = z.uuid().parse(match[1]);
+          if (!match[2]) return send(200,runs().details(id));
+          if (match[2] === "progress") return send(200,runs().progress(id));
+          if (match[2] === "results") return send(200,runs().results(id));
+        }
+        if (method === "POST") {
+          const body = await json(req);
+          assertSafe(body);
+          if (path === "/runs/prepare") return send(200,runs().prepare(body));
+          if (path === "/runs") return send(202,runs().launch(body,"start"));
+          if (match) {
+            const id = z.uuid().parse(match[1]);
+            const op = match[2];
+            if (op === "resume" || op === "rerun") return send(202,runs().launch(body,op,id));
+            if (op === "cancel") {
+              z.strictObject({}).parse(body);
+              return send(202,runs().cancel(id));
+            }
+          }
+        }
+      }
       if (path === "/catalog" && method === "GET") return send(200, library());
       if (method === "POST" && (path === "/resolve" || path === "/preview")) {
         const input = await json(req);
         assertSafe(input);
-        const resolution = resolveExperiment(store.read().catalog, input, statuses);
+        const draft = typeof input === "object" && input && "id" in input && input.id === "" ? {...input,id:"draft"} : input;
+        const resolution = resolveExperiment(store.read().catalog, draft, statuses);
         const preview = path === "/preview" && !resolution.errors.length ? previewPlan(resolution) : null;
         return send(200, { ...resolution, preview });
       }
@@ -91,4 +122,5 @@ export function createApi({ root, envFile, port }: ApiOptions) {
       send(500, { error: "Unable to process the request. Check local Lab files and permissions." });
     }
   };
+  return Object.assign(handle, { initialize: runs, close: () => manager?.close() });
 }

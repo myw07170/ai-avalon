@@ -1,0 +1,49 @@
+# 运行 AI Avalon 实验
+
+[Lab 首页](../../lab/README.md) · [配置](presets.md) · [统计口径](evaluation.md) · [数据契约](data-model.md)
+
+## 首次运行
+
+使用 Node.js 24 和 pnpm 11.2.2。在项目根目录打开 PowerShell。已安装 Lab 依赖时可直接执行第二条命令。
+
+```powershell
+pnpm.cmd lab:install
+pnpm.cmd lab:dev
+```
+
+打开 [本地 Lab](http://127.0.0.1:5173)。只安装 Lab 时也可以进入 lab 目录运行 `pnpm.cmd install --frozen-lockfile` 和 `pnpm.cmd dev`。无需启动正式游戏。保留运行服务的终端，关闭或刷新网页不会停止实验。
+
+1. 在 Dashboard 选择 **Reflection Comparison**。默认是五人中文桌，A 为 H2 Memory，B 为 H3 Reflective。
+2. 查看 Config Diff，预期只有 `memory.reflection` 从 none 变为 social_v1。可点 Preview Plan 检查前三个种子，或在 Resolved Config 核对配置与版本。
+3. 保留 Mock 和 10 个种子。在 Advanced settings 中可查看起始种子 1000、并发 1、调用上限 1000。直接点 **Start Experiment**，确认摘要中的 20 局、10 对，再点同名按钮。
+4. 在运行详情页查看真实完成数、当前游戏、配对、请求和近期事件。默认 Mock 可能在一秒内结束。点 **Runs** 可随时重新打开。
+5. 在 Results 查看完整配对、全部有效局及动作统计。Mock 使用离线策略，只能验证实验流程。即使选了远程模型也不会请求它们，不能据此评价大模型或反思的实际能力。
+
+自对弈每个种子一局。两种对抗每个种子两局，固定身份、座位、首任队长、人设、语言和规则，第二局交换负责好坏阵营的配置。每局独立初始化记忆。可以直接运行修改后的模板和填好名称的草稿。草稿 ID 可留空。Save As 用于保留可编辑的 Preset。
+
+## 安全运行 Remote
+
+**实际运行可能收费。** 若仅验证流程，请继续使用 Mock。
+
+1. 按 [Lab 说明](../../lab/README.md) 在 `lab/.env.local` 填写 Lab 专属的 `LAB_QWEN_API_KEY` 和受信任的 `LAB_QWEN_BASE_URL`。使用套餐提供的 HTTPS 基础地址，客户端会追加 `/chat/completions`。不要在模型 ID、名称、描述、网页、导入文件或命令行参数中填写凭据。修改文件后重启 Lab。
+2. 在 Models & Providers 检查 Qwen Plan 的 Configured 状态。它仅检查本地配置，不发送探测请求。确认套餐已授权使用相应模型及兼容的参数。
+3. 创建 Model，填写真实 Model ID、Temperature、Max tokens、Timeout 和 Max retries。温度和输出上限留空时不发送对应参数。模型对抗需要两个不同的模型 ID，Harness 对抗使用同一模型。
+4. 在 Experiment Setup 选 Remote。首次验证可用一个种子、并发 1，并按可承担的实际费用设置调用上限。注意一局包含多次决策。检查配置、模型、游戏数和并发，阅读费用提示，勾选授权后启动。
+5. Max API calls 限制本次 Run 全部座位的请求总数。重试、失败和取消前发出的请求都占预算。调用次数不能换算为固定费用。供应商的计费、Token 和限流策略由套餐决定，未知用量显示 N/A。
+
+本地服务一次执行一个 Run。Concurrency 限制同时运行的局数，允许 1–256。共享 Qwen Profile 同时处理的远程决策数也受此限制。重试依次执行，单次超时从获得执行资格后开始。达到调用上限后无法发送新请求，若仍需调用，Run 以 budget_exhausted 结束，保留已有成果。
+
+## 取消、中断和再次运行
+
+- **Cancel Run** 停止新请求与游戏，尝试中止在途请求。取消无法撤回供应商已收到的请求。等待 cancelled 状态后再开始下一次运行。
+- **Resume** 适用于服务重启后标记为 interrupted 的任务。重新打开 Runs，查看未完成游戏、已占用预算及 uncertain 请求，确认后继续。Remote 不会自动续跑。已完成和已明确失败的游戏不会重复执行。中断局从相同开局重跑，可能再次产生费用。
+- **Run Again** 用历史快照创建新的 Run，重新拥有整份调用预算。原始 Preset 即使被修改或删除也不会改写历史。执行代码或开局不兼容时不能原地续跑。需要调整预算时从 Setup 创建新的配置。
+- 请求发出前先持久化预算占用。崩溃后无法确认结果的请求继续占用额度，单独显示，不能假定未计费。网络断开时先到 Runs 检查，避免重复授权。
+
+## 查看结果和数据
+
+完整配对比较只使用两局均有效且满足交换条件的样本。全部有效局还包括不完整配对中正常结束的一局。失败和取消不产生胜负。Self-play 按好坏阵营统计。已提交决策包括自动动作，未提交决策另列。Token 按字段列出已知小计和覆盖数。结果随 Evaluation 模块显示，运行状态和资源始终保留。
+
+配置保存在仓库根目录 `lab-data/presets/`，运行数据库为 `lab-data/runs/lab.sqlite`。如需备份或离线查询，先停止 Lab，再复制整个 runs 目录，保留存在的 WAL 和 SHM 文件。数据库含真实座位身份和动作，按本地研究数据保管。不要公开上传整个目录。
+
+遇到启动冲突请检查是否已有 Lab 服务占用数据目录或端口。确认过期或 Preset 变化时重新检查配置。凭据错误请检查 Lab 专属文件并重启。遇到 storage_error 先检查磁盘空间和目录权限，保留原始文件，避免直接删除数据库。

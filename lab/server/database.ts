@@ -1,0 +1,114 @@
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+import { checkDir } from "./store";
+import { InvalidConfig } from "../core/resolve";
+
+const schema = `
+CREATE TABLE experiments (experimentId TEXT PRIMARY KEY, name TEXT, createdAt TEXT, source TEXT);
+CREATE TABLE runs (
+  runId TEXT PRIMARY KEY, experimentId TEXT REFERENCES experiments, snapshot TEXT NOT NULL,
+  gitCommit TEXT, dirty INTEGER, build TEXT, schemaVersion INTEGER, rng TEXT, sourceId TEXT REFERENCES runs,
+  name TEXT, executionMode TEXT, experimentMode TEXT, models TEXT, gameCount INTEGER, pairCount INTEGER,
+  concurrency INTEGER, maxApiCalls INTEGER, reserved INTEGER DEFAULT 0,
+  status TEXT, reason TEXT, createdAt TEXT, startedAt TEXT, finishedAt TEXT, elapsedMs INTEGER DEFAULT 0
+);
+CREATE TABLE submissions (token TEXT PRIMARY KEY, operation TEXT, sourceId TEXT, runId TEXT REFERENCES runs);
+CREATE TABLE pairs (
+  runId TEXT REFERENCES runs, pairId TEXT, seed INTEGER, gameIds TEXT, groupAssignments TEXT,
+  status TEXT, reason TEXT, PRIMARY KEY(runId,pairId)
+);
+CREATE TABLE games (
+  runId TEXT REFERENCES runs, gameId TEXT, pairId TEXT, seed INTEGER, status TEXT,
+  opening TEXT, good TEXT, evil TEXT, startedAt TEXT, finishedAt TEXT, failureReason TEXT,
+  cancelledByUser INTEGER DEFAULT 0, winner TEXT, winReason TEXT, missionResults TEXT,
+  assassination TEXT, legalAssassinationTargets TEXT, PRIMARY KEY(runId,gameId),
+  FOREIGN KEY(runId,pairId) REFERENCES pairs
+);
+CREATE INDEX games_status ON games(runId,status);
+CREATE INDEX games_pair ON games(runId,pairId);
+CREATE TABLE players (
+  runId TEXT, gameId TEXT, playerId INTEGER, seat INTEGER, role TEXT, faction TEXT, personaId TEXT,
+  groupId TEXT, harnessPresetId TEXT, modelPresetId TEXT, PRIMARY KEY(runId,gameId,playerId),
+  FOREIGN KEY(runId,gameId) REFERENCES games
+);
+CREATE TABLE game_attempts (
+  gameAttemptId TEXT PRIMARY KEY, runId TEXT, gameId TEXT, status TEXT, startedAt TEXT,
+  finishedAt TEXT, errorCategory TEXT, FOREIGN KEY(runId,gameId) REFERENCES games
+);
+CREATE INDEX attempts_run ON game_attempts(runId,gameId);
+CREATE TABLE decisions (
+  decisionId TEXT PRIMARY KEY, gameAttemptId TEXT REFERENCES game_attempts, playerId INTEGER, kind TEXT,
+  status TEXT, commitIndex INTEGER, data TEXT, UNIQUE(gameAttemptId,commitIndex)
+);
+CREATE TABLE llm_calls (
+  callId TEXT PRIMARY KEY, runId TEXT REFERENCES runs, decisionId TEXT REFERENCES decisions,
+  attemptIndex INTEGER, providerProfileId TEXT, requestedModel TEXT, actualModel TEXT,
+  startedAt TEXT, finishedAt TEXT, latencyMs REAL, status TEXT, errorCategory TEXT,
+  inputTokens INTEGER, outputTokens INTEGER, totalTokens INTEGER, totalDerived INTEGER,
+  uncertain INTEGER DEFAULT 0, UNIQUE(decisionId,attemptIndex)
+);
+CREATE INDEX calls_run ON llm_calls(runId);
+CREATE TABLE game_events (
+  gameAttemptId TEXT REFERENCES game_attempts, position INTEGER, event TEXT, PRIMARY KEY(gameAttemptId,position)
+);
+CREATE TABLE run_events (id INTEGER PRIMARY KEY, runId TEXT REFERENCES runs, time TEXT, message TEXT);
+CREATE INDEX events_run ON run_events(runId,id);
+CREATE TABLE run_summaries (runId TEXT PRIMARY KEY REFERENCES runs, data TEXT);
+PRAGMA user_version=1;`;
+
+export const now = () => new Date().toISOString();
+
+export class Database {
+  private db: DatabaseSync;
+  private statements = new Map<string, StatementSync>();
+
+  constructor(root: string) {
+    const dir = join(root, "runs");
+    checkDir(root);
+    checkDir(dir);
+    const path = join(dir, "lab.sqlite");
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      const file = lstatSync(path + suffix, { throwIfNoEntry: false });
+      if (file && (!file.isFile() || file.isSymbolicLink() || file.nlink !== 1))
+        throw new InvalidConfig("Unsafe Lab database path.");
+    }
+    this.db = new DatabaseSync(path);
+    try {
+      // Acquire ownership before inspecting stale tasks. SQLite releases the lock on process death.
+      this.db.exec("PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
+      this.transaction(() => {
+        const version = this.one<{ user_version: number }>("PRAGMA user_version")!.user_version;
+        if (!version) this.db.exec(schema);
+        else if (version !== 1) throw new InvalidConfig("Unsupported Lab database version.");
+      });
+    } catch (error) {
+      this.db.close();
+      if (error instanceof InvalidConfig) throw error;
+      throw new InvalidConfig("Cannot open Lab runs. Check permissions and close other Lab services using this directory.");
+    }
+  }
+
+  private statement(sql: string) {
+    if (!this.statements.has(sql)) this.statements.set(sql, this.db.prepare(sql));
+    return this.statements.get(sql)!;
+  }
+  one<T>(sql: string, ...args: SQLInputValue[]) { return this.statement(sql).get(...args) as T | undefined; }
+  all<T>(sql: string, ...args: SQLInputValue[]) { return this.statement(sql).all(...args) as T[]; }
+  write(sql: string, ...args: SQLInputValue[]) { return this.statement(sql).run(...args).changes; }
+  transaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const value = fn();
+      this.db.exec("COMMIT");
+      return value;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  event(runId: string, message: string) {
+    this.write("INSERT INTO run_events(runId,time,message) VALUES (?,?,?)", runId, now(), message);
+  }
+  close() { this.db.close(); }
+}

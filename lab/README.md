@@ -1,6 +1,8 @@
 # AI Avalon Lab
 
-本地实验配置台。可以管理实验、模型和 Harness，检查生效差异并预览配对开局。默认 Mock，打开网页、保存和预览均不运行对局。当前没有批量执行或付费调用。
+本地实验平台。支持 Self-play、Harness vs Harness 和 Model vs Model 的批量执行、监控、取消、中断续跑及基础结果。默认离线 Mock。打开网页、保存和预览都不会触发模型调用。
+
+**首次运行**　打开 Dashboard → Reflection Comparison → Start Experiment。核对 10 个种子、20 局及 Mock 后确认。运行和历史结果见 Runs。详见[实验运行指南](../docs/lab/running-experiments.md)。
 
 [配置操作手册](../docs/lab/presets.md) · [评价规范](../docs/lab/evaluation.md) · [数据契约](../docs/lab/data-model.md)
 
@@ -36,11 +38,13 @@ pnpm dev
 
 保留同一提交的上级 src 目录。Lab 有自己的 lockfile 和依赖目录。网页构建输出在 lab/dist，Node 服务构建输出在 lab/.cache/api。日常使用 pnpm lab:dev 同时启动两者，单独打开静态 HTML 无法使用管理 API。Smoke 由 Vitest 的 Node 环境直接运行，无需启动任一服务。
 
-可选浏览器回归复用仓库现有 Playwright，在已安装根依赖和匹配 Chromium 的环境执行 `pnpm.cmd --dir lab run test:browser`。使用本地 5187 端口、独立临时目录和虚拟凭据，无需产品服务。若缺少浏览器，可从根目录执行 `pnpm.cmd exec playwright install chromium`。
+可选浏览器回归复用仓库现有 Playwright，在已安装根依赖和匹配 Chromium 的环境执行 `pnpm.cmd --dir lab run test:browser`。使用本地 5187 和 5188 端口、独立临时目录和虚拟凭据，覆盖强制中断、预算恢复及真实 Mock 批量运行。若缺少浏览器，可从根目录执行 `pnpm.cmd exec playwright install chromium`。
 
 ## 本地配置
 
-无需密钥即可建立全部配置。打开 Dashboard → Reflection Comparison，点击 Validate 和 Preview Plan。通过 Save As 填写新 ID 及名称，刷新后从 Recently edited 重新打开。用户数据位于仓库根目录 lab-data/presets/。
+无需密钥即可建立全部配置。Experiment Setup 自动校验，点击 Preview Plan 查看开局。通过 Save As 填写新 ID 及名称，刷新后从 Dashboard 的 Recently edited 重新打开。配置位于仓库根目录 lab-data/presets/。运行记录由 Node 24 内置 SQLite 存入 lab-data/runs/lab.sqlite，停止 Lab 后再备份整个 runs 目录。
+
+Remote 必须选择有效的远程模型并在确认页勾选付费授权。Max API calls 包含重试、已发出的失败请求和结果未知的保留额度。它不限制实际金额。服务重启不会自动调用模型。请先阅读[费用及中断说明](../docs/lab/running-experiments.md)。
 
 Qwen 套餐配置可在仓库根目录首次执行以下命令，已存在的文件不会被覆盖。
 

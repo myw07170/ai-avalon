@@ -2,7 +2,7 @@
 
 [配置与解析](presets.md) · [评价口径](evaluation.md)
 
-[records.ts](../../lab/core/records.ts) 定义关联记录，复用现有引擎和 Orchestrator 的类型。外部输入使用 Zod 校验。以下层级用于后续运行与存储，目前只有 Preset 文件持久化。选择不同评价模块不会改变记录要求。
+[records.ts](../../lab/core/records.ts) 定义关联记录，复用现有引擎和 Orchestrator 的类型。外部输入使用 Zod 校验。Preset 仍用独立 JSON，实验执行数据在仓库根目录 lab-data/runs/lab.sqlite 中。评价模块开关不改变原始记录。
 
 | 记录 | 关联与内容 |
 | --- | --- |
@@ -14,16 +14,16 @@
 | LabDecision | decisionId、gameId、playerId、轮次、提议、决策种类、实际提交动作、来源、auto、fallback、rescued、合法性检查、重试上限、实际尝试数、耗时和状态 |
 | LlmCall | callId、decisionId、Provider Profile、请求与实际模型、attemptIndex、输入/输出/总 Token、耗时、状态和错误类别。一次已发出的真实请求一行 |
 
-局与配对标识在 Run 内唯一，预览使用确定性局部 ID。playerId、任务、提议和 attemptIndex 从 0 开始。页面 seat 与预览 initialLeader 从 1 开始，存储 initialLeaderId 为引擎编号。时间使用 UTC ISO 字符串，耗时使用单调时钟毫秒。未发生、不可得或未结束的字段为 null，计数为零表示已知的零。状态包括 planned、running、completed、failed、cancelled。调用从实际发出开始记录。
+局与配对标识在 Run 内唯一，预览使用确定性局部 ID。playerId、任务、提议和 attemptIndex 从 0 开始。页面 seat 与预览 initialLeader 从 1 开始，存储 initialLeaderId 为引擎编号。时间使用 UTC ISO 字符串，耗时使用单调时钟毫秒。未知值使用 null。状态包括 planned、running、completed、failed、cancelled 和 interrupted。
 
-快照版本与用户 Preset 版本独立。当前解析结果做深冻结，模板缺少模型时不能产生有效运行快照。Phase 3C 在运行前重新解析和检查条件，Phase 3D 将当次快照及代码提交独立保存，禁止用当前目录里的 Preset 覆盖旧 Run。当前没有运行记录、数据库或完整指标计算。
+快照版本与用户 Preset 版本独立。启动前重新解析并校验，保存完整配置和代码版本。数据库迁移由 PRAGMA user_version 标记，当前为 1。原始记录和 run_summaries 派生摘要分表保存。
 
-## Phase 3D 观测缺口
+## SQLite 映射和恢复语义
 
-1. 在驱动分配 runId、pairId、gameId 以及本局座位表，保存初始 RNG 状态和版本。每次调用 AiClient.decide 前分配 decisionId，并发任务通过独立上下文关联，避免按返回顺序猜测玩家。
-2. 在真实请求发出与结束处关联 callId、attemptIndex、请求模型、响应模型、原始 usage、错误类别、耗时和取消状态。使用现有 fetchFn、onUsage 等边界补充缺失观测。当前 onUsage 仅在合法输入和输出计数同时存在时触发，不足以还原所有尝试。请求失败可能没有 DecisionRecord。
-3. Orchestrator 在使用部分记忆或经验时主动移除 result.debug，attempts 也只在部分路径保留。maxRetries 是配置上限。重试统计应按实际发送的调用关联，不能将 debug 作为唯一来源。决策和请求分别计时。
-4. 在合法性校验、动作提交、终局及中断处记录是否进入检查、兜底和救援、实际动作、刺杀合法候选、轮次与失败原因。保留未提交决策的实际资源消耗。onDecision 主要观测已提交动作，无法覆盖所有失败与取消。
-5. 记录脱敏类别和必要数值，不采集密钥、认证头、完整 Prompt、原始响应或供应商错误正文。隐藏身份、未结算票、他人私有状态只由可信驱动持有。分析结果与原始记录分开。
+1. experiments 标识来源，runs.snapshot 包含当次 Experiment、两组配置、场景、评价和版本。运行表保存 Git 提交、工作区状态、服务构建指纹、随机流方案、预算、时间与终止原因。submissions 保存已确认请求的幂等映射。run_events 记录近期事件。
+2. pairs、games 和 players 使用 runId 关联。games.opening 保存规则、语言、初始随机数状态、队长和受控座位条件，good 和 evil 记录分组。每个游戏的多次执行分别保存在 game_attempts。game_events 依执行尝试和顺序保存引擎事件。计划分块生成，若在准备期间中止，未展开的种子范围由冻结的总数与已写入的游戏确定。
+3. decisions.data 保存 LabDecision。每次非自动决策在调用之前分配 ID。onDecisionPrepared 记录准备状态，onDecision 提供裁剪后动作，onState 确认提交及 commitIndex。每次 Remote 发出前持久化决策和请求，按批次同步进度。Mock 每 16 批及结束时刷盘。强制中断可能丢失尚未刷盘的过程信息，已完成的游戏无需重跑。
+4. llm_calls 每次尝试一行，按 decisionId、attemptIndex 关联。发出前原子占用预算，结束后保存脱敏 HTTP 或网络错误类别、实际模型和可用 usage。请求成功仅表示收到含消息的响应，动作有效性在决策层检查。输入和输出都有值时可派生总量并设置 totalDerived。崩溃遗留的 running 请求转为 interrupted 且 uncertain=1，保留预算，未确认的用量与延迟为 null。
+5. 重启后没有自动模型请求。Resume 保留原 Run 和全部尝试，跳过已完成和已明确失败的游戏。Run Again 创建新 Run。原始数据不保存密钥、认证头、完整 Prompt、私下分析、原始模型响应或供应商错误正文。只保留引擎实际动作，检测到凭据的公开发言会脱敏。
 
-后续按 [评价规范](evaluation.md) 重新计算指标。无需改变模型输出协议或增加认知采集。
+完整评价和成本归因留待后续阶段。详见[评价规范](evaluation.md)和[运行指南](running-experiments.md)。

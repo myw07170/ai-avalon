@@ -22,7 +22,7 @@
 3. 点击 New model，填写 Name、唯一 Preset ID、Provider profile（Qwen Plan）和套餐实际 Model ID。温度 0–2，留空不传。Max tokens 留空使用供应商默认值。Timeout 单位毫秒，Max retries 为首次失败后的最大重试次数（0–100）。点击 Save Preset。
 4. 再创建一项或 Copy 第一项，修改名称、Preset ID、Model ID 和所需参数。两项引用同一个 qwen-plan，切换时无需改环境文件。不要把凭据粘贴进名称、描述、模型 ID 或 JSON。
 
-远程模型使用用户输入的 ID。此版本没有付费调用、按决策类型切换模型或共享限流调度器。后续按 providerProfileId 共享限额，决策内部重试沿用选定模型。Lab 不使用正式产品的模型、密钥或服务地址。
+Remote 使用用户填写的 Model ID，按 providerProfileId 共享并发许可，单次决策的重试沿用同一模型。每个实际请求都占用 Run 预算。Launch 前仅校验凭据与配置，无法离线确认模型授权。详见[实验运行指南](running-experiments.md)。
 
 ## 创建与管理
 
@@ -30,11 +30,11 @@
 - Presets 中使用分类页创建、复制、编辑、删除、查看 JSON、导入和导出。实验的结构化表单在 Experiment Setup，模型管理在两个入口共用。可创建 5–9 人的 Scenario，6、8 人先到 Scenarios 创建对应人数和语言。角色选择和任务表由引擎提供，可编辑否决上限、末次强制通过开关。首版固定种子发牌、静态双语人设和首任队长。
 - 用户配置 Save Preset 原地更新并递增版本，Save As 或 Copy 使用新 ID，从版本 1 开始。Reset 恢复打开时或最近保存的配置。ID 全局唯一，1–64 个小写字母、数字、连字符或下划线，以字母或数字开头。版本冲突请刷新再编辑。删除被引用项前先更换实验引用。
 - 导出得到单项 JSON，不递归打包依赖。导入在对应类别进行，保留版本，先导入依赖再导入实验。文件不超过 64 KiB。重复 ID、缺失引用、非法组合和未知字段均会拒绝。内置模型模板的空引用必须先补齐才能保存为实验。
-- 实验按 ID 引用当前版本。Validate 和 Preview Plan 每次从当前配置重新解析，生成包含所有生效字段及版本的独立快照。后续运行必须持久化该次快照。修改用户配置会影响以后重新解析的实验。
+- 实验按 ID 引用当前版本。自动校验、Preview Plan 和启动确认会重新解析生效配置。修改用户配置影响未来新实验。Run Again 读取原始快照，Resume 沿用原 Run 及其剩余预算。
 
 ## 对照与预览
 
-**Harness 对抗**　打开 Reflection Comparison。A 组 H2 Memory，B 组 H3 Reflective，共享 Offline Mock。两组均开启 Persona、Perspective，使用 hybrid 历史与记忆；记忆窗口 5、近期 1500、认知 3000、总预算 4500，Experience use 和 learn 关闭。点 Validate，Config Diff 应只有 memory.reflection 从 none 变为 social_v1 的行为差异。名称、ID 和版本在下方独立列出。
+**Harness 对抗**　打开 Reflection Comparison。A 组 H2 Memory，B 组 H3 Reflective，共享 Offline Mock。两组均开启 Persona、Perspective，使用 hybrid 历史与记忆；记忆窗口 5、近期 1500、认知 3000、总预算 4500，Experience use 和 learn 关闭。自动校验后 Config Diff 应只有 memory.reflection 从 none 变为 social_v1 的行为差异。名称、ID 和版本在下方独立列出。
 
 H0 使用 full 历史和 none 记忆，H1 使用 hybrid 历史和 none 记忆。四套均固定历史窗口 2、单条摘录 40、总摘录 3000，并对齐所有记忆预算。关闭反思时产品解析器省略 reflection，快照将其显式还原为 none。可复制 Harness 后调整参数。social_v1 只支持 structured 和 hybrid 记忆。
 

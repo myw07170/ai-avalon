@@ -19,14 +19,14 @@
 
 | 阶段 | 目标 | 能力边界 |
 | --- | --- | --- |
-| 3.0 · Experiment Environment & Isolation | 独立环境与隔离 | 本地说明页和单局 Mock 验证，见[架构](./architecture.md) |
-| 3A · Experiment Specification & Evaluation Design | 实验与评价协议 | 定义实验单位、变量、对照分组、指标、数据结构、版本及复现规则 |
-| 3B · Preset Manager | 管理配置 | Harness、Model、Scenario、Evaluation 和 Experiment 五类 Preset。按名称选择完整实验，支持解析、冻结、版本、差异和受控变量检查 |
+| 3.0 · Experiment Environment & Isolation | 已完成 | 独立环境和单局 Mock 验证，见[架构](./architecture.md) |
+| 3A · Evaluation Specification | 已完成 | [16 项评价指标](evaluation.md)、[数据契约](data-model.md)、统计和复现规则 |
+| 3B · Preset Manager & Configuration UI | 已完成 | [Provider 与五类 Preset](presets.md)、本地配置台、校验、快照、差异和按座位预览 |
 | 3C · Headless Experiment Runner | 运行实验 | Mock / Remote、固定种子、批量对局、全桌统一、阵营对抗与互换配对、单座替换、固定局面、逐座位 Harness 与模型、并发、预算、中断恢复 |
 | 3D · Telemetry & Storage | 本地采集与存储 | 保存配置快照、Git 提交、初始状态、座位、角色、人设、每次决策与实际模型调用、Token、延迟、费用、重试、历史、记忆、反思、经验观测、事件和结果。支持从原始记录重算指标 |
-| 4A · Evaluation Engine | 统一评价 | Game Performance、Cognitive Performance、Decision Quality、Social Performance、Engineering Reliability、Cost & Efficiency |
-| 4B · Local Lab UI | 本地控制与分析 | Dashboard、Preset Management、Run Experiment、Results & Comparison、Game Inspector |
-| 4C · Advanced Evaluation | 高级评价 | Belief Evaluation、Brier Score、Calibration、Identity Inference、Prediction Accuracy、LLM-as-a-Judge、Scenario-based Benchmark |
+| 4A · Evaluation Engine | 统计分析 | Game Performance、Reliability、Efficiency 的聚合、配对分析、置信区间及报告 |
+| 4B · Local Lab UI | 扩展控制与分析 | 在现有配置台上增加运行进度、历史、结果对比和 Game Inspector |
+| 4C · Advanced Evaluation | 可选方向 | 认知、二阶认知与复杂记忆评价 |
 | 5 · Research Experiments | 研究与报告 | 控制变量实验、消融、模型对比、统计分析和研究报告 |
 
-3A 及之后均为规划。在整版对照中固定模型，跨模型对照中固定 Harness。要归因到单个模块需单独设计消融。阵营交换、座位控制与统计单位的示例见 [Harness 实验设想](../harness/roadmap.md#实验设想)。
+3C 及之后为规划。在整版对照中固定模型，跨模型对照中固定 Harness。要归因到单个模块需单独设计消融。阵营交换、座位控制与统计单位的示例见 [Harness 实验设想](../harness/roadmap.md#实验设想)。

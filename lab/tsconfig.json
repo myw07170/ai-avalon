@@ -20,5 +20,5 @@
       "zod": ["./node_modules/zod/index.d.ts"]
     }
   },
-  "include": ["web", "runner", "tests", "*.config.ts"]
+  "include": ["web", "runner", "tests", "core", "config", "server", "*.config.ts"]
 }

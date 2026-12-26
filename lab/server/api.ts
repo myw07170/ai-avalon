@@ -1,0 +1,94 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
+import { z } from "zod";
+import { composeRoles, createConfig, getEvilOptions, MAX_PLAYABLE_PLAYERS, MIN_PLAYERS } from "@/lib/game";
+import { categories, idSchema } from "../core/presets";
+import { InvalidConfig, resolveExperiment } from "../core/resolve";
+import { previewPlan } from "../core/plan";
+import { metrics } from "../core/evaluation";
+import { maxBytes, PresetStore } from "./store";
+import { providerContext } from "./providers";
+
+export interface ApiOptions { root: string; envFile: string; port: number }
+export function defaults(dir: string): ApiOptions {
+  return { root: join(dir, "../lab-data"), envFile: join(dir, ".env.local"), port: 5173 };
+}
+const roleOptions = Array.from({ length: MAX_PLAYABLE_PLAYERS - MIN_PLAYERS + 1 }, (_, i) => {
+  const playerCount = i + MIN_PLAYERS;
+  return { playerCount, standard: createConfig(playerCount).roles,
+    options: getEvilOptions(playerCount).map(extra => composeRoles(playerCount, extra)) };
+});
+
+async function json(req: IncomingMessage) {
+  if (req.headers["content-type"]?.split(";")[0] !== "application/json") throw new InvalidConfig("Expected JSON.");
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxBytes) throw new InvalidConfig("Request is too large.");
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown; }
+  catch { throw new InvalidConfig("Invalid JSON."); }
+}
+export function createApi({ root, envFile, port }: ApiOptions) {
+  const host = "127.0.0.1:" + port;
+  const origin = "http://" + host;
+  const { statuses, assertSafe } = providerContext(envFile);
+  const store = new PresetStore(root, assertSafe);
+  const library = () => ({ ...store.read(), providers: statuses, roleOptions, metrics });
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    function send(code: number, body: unknown) {
+      const content = JSON.stringify(body);
+      res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" });
+      res.end(content);
+    }
+    const method = req.method;
+    if (req.headers.host !== host || req.headers["x-avalon-lab"] !== "1" ||
+        ((method !== "GET" || req.headers.origin) && req.headers.origin !== origin) ||
+        (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin"))
+      return send(403, { error: "Local Lab requests only." });
+    try {
+      const path = req.url;
+      if (path === "/catalog" && method === "GET") return send(200, library());
+      if (method === "POST" && (path === "/resolve" || path === "/preview")) {
+        const input = await json(req);
+        assertSafe(input);
+        const resolution = resolveExperiment(store.read().catalog, input, statuses);
+        const preview = path === "/preview" && !resolution.errors.length ? previewPlan(resolution) : null;
+        return send(200, { ...resolution, preview });
+      }
+      const importing = /^\/import\/([a-z]+)$/.exec(path ?? "");
+      if (method === "POST" && importing) {
+        const category = z.enum(categories).parse(importing[1]);
+        return send(200, store.save(category, await json(req), undefined, true));
+      }
+      const match = /^\/presets\/([a-z]+)(?:\/([a-z0-9_-]+))?$/.exec(path ?? "");
+      if (match) {
+        const category = z.enum(categories).parse(match[1]);
+        const id = match[2] && idSchema.parse(match[2]);
+        if (method === "GET" && id) {
+          const item = store.read().catalog[category].find(p => p.id === id);
+          return item ? send(200, item) : send(404, { error: "Unknown preset." });
+        }
+        if ((method === "POST" && !id) || (method === "PUT" && id))
+          return send(200, store.save(category, await json(req), id));
+        if (method === "DELETE" && id) {
+          const { version } = z.strictObject({ version: z.int().positive() }).parse(await json(req));
+          store.remove(category, id, version);
+          return send(200, { deleted: true });
+        }
+      }
+      send(404, { error: "Unknown Lab endpoint." });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const issues = error.issues.map(i => (i.path.join(".") || "Preset") + ": " +
+          (i.code === "unrecognized_keys" ? "Unknown field." : i.message));
+        return send(400, { error: issues.join(" ") });
+      }
+      if (error instanceof InvalidConfig) return send(400, { error: error.message });
+      send(500, { error: "Unable to process the request. Check local Lab files and permissions." });
+    }
+  };
+}

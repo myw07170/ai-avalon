@@ -1,6 +1,6 @@
 # AI Avalon Lab 架构与隔离
 
-[使用说明](../../lab/README.md) · [研究路线](./roadmap.md) · [验收与限制](./progress.md)
+[使用说明](../../lab/README.md) · [配置管理](presets.md) · [评价](evaluation.md) · [数据](data-model.md) · [研究路线](./roadmap.md) · [验收与限制](./progress.md)
 
 ## 应用边界
 
@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | 入口 | 根目录 Next.js，默认 3000 | lab/web 内的 React + Vite，127.0.0.1:5173 |
 | 安装 | 根 package.json 和 pnpm-lock.yaml | lab 内独立的 package.json、pnpm-workspace.yaml、pnpm-lock.yaml |
-| 服务与数据 | 延用产品的身份、额度、存档、经验和模型服务 | 本地 Mock，无账号连接，未来数据放在根目录 lab-data/ |
-| Harness | 由产品发布选择决定 | 由独立调用者传给 runGame |
+| 服务与数据 | 延用产品的身份、额度、存档、经验和模型服务 | 本地 Node API，配置放在根目录 lab-data/，不连接账号服务 |
+| Harness | 由产品发布选择决定 | 由 Preset 解析并按座位预览，Smoke 单独传给 runGame |
 
 使用 pnpm 11.2.2。根 workspace 只发现根项目，Lab 自身的 workspace 也只包含自身。根脚本通过 `pnpm --dir lab` 委托。只开发 Lab 时可在 lab 目录直接安装运行，避免根项目的 pnpm 运行前依赖检查。
 
@@ -26,7 +26,15 @@ TypeScript 与 Vitest 独立解析共享源码的 @ 别名、JSON 语料和 Lab 
 
 ## 环境与存储
 
-Node 入口从进程或 lab/.env.local 取得 LAB_LLM_PROVIDER，不将文件载入全局环境。仅支持 mock。Vite 和 Vitest 禁止自动加载环境文件。网页使用单独 Web 根目录、空的环境暴露前缀列表和独立 PostCSS 配置，开发服务只允许页面与本地依赖。Lab 没有 API 服务、持久化或模型凭据需求。
+Smoke 保留进程或 lab/.env.local 的 LAB_LLM_PROVIDER 选择，只接受 mock。管理 API 在 Node 启动时只使用该文件内 Qwen 专用变量，固定映射到 qwen-plan。密钥和地址不会进入全局环境、浏览器、配置或快照。Vite、Vitest 禁止自动加载环境文件。独立 Web 根目录、空环境前缀、PostCSS 隔离和文件白名单继续生效。
+
+## Phase 3A / 3B 调用链
+
+1. lab:dev 将服务端及共享 TS 依赖单独打包到 Lab 的 .cache/api，启动 Node 和同源 Vite。前端仅导入服务端类型。管理请求固定本地 Host、专用请求头，校验来源并禁用跨域。写操作还需同源 Origin 和 JSON。
+2. GET /api/catalog 返回配置、用户修改时间、脱敏 Provider 状态、引擎角色选项及评价元数据。/api/presets/{类别} 支持 POST 创建，追加 /{id} 支持 GET、PUT、DELETE。POST /api/import/{类别} 按导出版本导入。管理页面从已校验的配置生成单项 JSON 下载。
+3. 存储只处理指定类别及安全文件名，拒绝目录链接、文件链接、未知字段和过大文件。单进程串行检查版本、引用和有效配置，临时文件刷盘后同目录替换。坏文件留在原位并报告。仅供本机单服务使用，不支持多个服务并发写同一目录。
+4. POST /api/resolve 和 /api/preview 接受实验 ID 或草稿。解析器校验所有引用，独立解析两组完整参数，区分行为差异与展示字段，深冻结无密钥快照。凭据就绪状态单独返回。服务端只预览前三个种子，完整迭代器可按需生成 N 或 2N 个开局。
+5. 预览使用真实双语人设库、独立随机流和 createGame，在角色确定后用 ROLE_TEAM 和 resolveGameHarnesses 固定分配。可信管理页面可以查看座位表。后续驱动只能按本人 selfId 选择模型，不能将整桌数据、未结算投票或他人记忆传入 Agent。预览不会调用模型、runGame 或持久化 Run。
 
 实验原始数据、数据库、缓存、日志及导出默认留在忽略目录 lab-data/。配置样例、研究文档和审核过的脱敏样例可在数据目录以外单独提交。
 

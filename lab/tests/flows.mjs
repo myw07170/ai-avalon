@@ -20,8 +20,11 @@ const models = new Set(),
 globalThis.fetch = async (url, init) => {
   if (!String(url).startsWith("https://sandbox.invalid/")) throw Error("External HTTP disabled");
   const { model, enable_thinking, thinking_budget } = JSON.parse(init.body);
-  if (enable_thinking !== (model === "virtual-beta") ||
-      thinking_budget !== (model === "virtual-beta" ? 768 : undefined)) errors.push("thinking parameters");
+  if (
+    enable_thinking !== (model === "virtual-beta") ||
+    thinking_budget !== (model === "virtual-beta" ? 768 : undefined)
+  )
+    errors.push("thinking parameters");
   models.add(model);
   calls++;
   if (calls === 1) return new Response("{}", { status: 503 });
@@ -71,13 +74,15 @@ try {
   await page.goto(origin);
   await page.getByText("快速开始", { exact: true }).waitFor();
   await click("English");
-  await click("Models & Providers");
+  await page.getByRole("button", { name: /Model Comparison Template/ }).click();
+  const drawer = page.getByRole("dialog");
+  const modelIds = [];
   for (const model of ["alpha", "beta"]) {
     await click("+ New model");
-    await field("Name").fill(model);
-    await field("Preset ID").fill(model);
-    await field("Model ID").fill("virtual-" + model);
-    const thinking = field("Deep thinking"), budget = field("Thinking budget (tokens)");
+    await drawer.getByLabel("Name", { exact: true }).fill(model);
+    await drawer.getByLabel("Provider model ID").fill("virtual-" + model);
+    const thinking = field("Deep thinking"),
+      budget = field("Thinking budget (tokens)");
     assert.equal(await thinking.isChecked(), false);
     assert(await budget.isDisabled());
     if (model === "beta") {
@@ -89,19 +94,23 @@ try {
       await thinking.check();
       assert.equal(await budget.inputValue(), "768");
     }
-    await click("Save Preset");
-    await page
-      .getByText("virtual-" + model, { exact: true })
-      .first()
-      .waitFor();
+    await click("Save and use");
+    await drawer.waitFor({ state: "hidden" });
+    const chosen = await field(model === "alpha" ? "Group A model" : "Group B model").inputValue();
+    assert.match(chosen, /^model-[0-9a-f-]{36}$/);
+    modelIds.push(chosen);
   }
+  await click("Preview Plan");
+  await page.locator("article.preview").first().waitFor();
+  assert.equal(calls, 0);
+  page.once("dialog", (d) => d.accept());
   async function run(preset, remote) {
     await click("Dashboard");
     await page.getByRole("button", { name: preset }).click();
     await field("Seed count").fill("1");
     if (remote) {
-      await field("Group A model").selectOption("alpha");
-      await field("Group B model").selectOption("beta");
+      await field("Group A model").selectOption(modelIds[0]);
+      await field("Group B model").selectOption(modelIds[1]);
       const limit = field("Request concurrency");
       assert.equal(await field("Game concurrency").inputValue(), "1");
       assert.equal(await limit.getAttribute("placeholder"), "Automatic · 5");
@@ -133,6 +142,7 @@ try {
     return id;
   }
   const one = await run(/Self-play Baseline/, false);
+  page.once("dialog", (d) => d.accept());
   const two = await run(/Model Comparison Template/, true);
   assert.equal((await get("runs/" + two)).snapshot.experiment.requestConcurrency, 3);
   assert.equal(models.size, 2);

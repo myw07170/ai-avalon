@@ -36,6 +36,12 @@ Smoke 保留进程或 lab/.env.local 的 LAB_LLM_PROVIDER 选择，只接受 moc
 4. POST /api/resolve 和 /api/preview 接受实验 ID 或草稿。解析器校验所有引用，独立解析两组完整参数，区分行为差异与展示字段，深冻结无密钥快照。凭据就绪状态单独返回。服务端只预览前三个种子，完整迭代器可按需生成 N 或 2N 个开局。
 5. 预览使用真实双语人设库、独立随机流和 createGame，在角色确定后用 ROLE_TEAM 和 resolveGameHarnesses 固定分配。可信管理页面可以查看座位表。后续驱动只能按本人 selfId 选择模型，不能将整桌数据、未结算投票或他人记忆传入 Agent。预览不会调用模型、runGame 或持久化 Run。
 
+### 预设与实验编辑
+
+单页工作台通过 `#presets/<category>` 选择分类，旧的 `#models-providers` 地址重定向到 `#presets/models`。管理页与实验配置共用预设编辑抽屉。实验页只创建副本或新项，成功后使用服务端返回的 ID 更新对应字段，重新解析整个草稿。实验草稿随浏览器标签页保存，预设按独立文件持久化。
+
+五类预设在网页首次保存时使用类别单数前缀和 `crypto.randomUUID()` 分配 ID，名称仅用于展示。编辑和 JSON 导入保留原 ID，沿用服务端版本及引用检查。启动区基于现有解析结果展示差异、错误与凭据状态。最终启动仍须由服务端重新核对配置、预算和付费授权。
+
 ## Phase 3C 运行链路与 Phase 3D 持久化
 
 1. [实验运行指南](running-experiments.md)说明操作流程。POST /api/runs/prepare 接收 start 与实验 ID 或草稿，也支持 resume、rerun 与 sourceId。准备阶段只校验，返回运行摘要和十分钟有效的一次性确认标识。POST /api/runs 或 /api/runs/{id}/resume、rerun 重新校验快照及付费授权。已接受的标识与 Run ID 同事务持久化，重试只返回同一任务。

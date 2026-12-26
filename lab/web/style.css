@@ -43,7 +43,7 @@ h2 + p, details, .warning, [role=alert], .preview { margin-top:12px }
 .warn, .warning { color:#854900; background:#fff3da }
 [role=alert], .warning { padding:10px 12px; border-radius:5px }
 [role=alert] { color:#a3273d; background:#fff0f1 }
-.toast { position:fixed; bottom:94px; right:4vw; background:var(--ink); color:white; padding:12px 22px; border-radius:8px }
+.toast { position:fixed; top:8px; left:50%; transform:translateX(-50%); z-index:5; pointer-events:none; background:var(--ink); color:white; padding:12px 22px; border-radius:8px }
 .grid, .columns, .library, .counts, .provider, .tableLayout, .field { display:grid; gap:16px }
 .grid,.library,.field { align-content:start }
 .columns,.two { grid-template-columns:repeat(2,1fr) }
@@ -70,9 +70,7 @@ input[type=checkbox] { width:17px; height:17px; accent-color:var(--accent) }
   .setup > .grid.two:has(.wide) { grid-template-columns:1fr 1fr 1.6fr }
   .setup .wide { grid-column:auto }
   .group .grid { grid-template-columns:1fr 1fr; align-items:stretch }
-  .group .field, .group details { grid-column:1/-1 }
-  .group .field { grid-row:1 }
-  .self_play .field { grid-column:auto }
+  .group:not(.self_play) .picker, .group details { grid-column:1/-1 }
   .group details { margin-top:0 }
 }
 .spec { background:#f4f8fc; padding:10px 14px; border-radius:6px; font-size:.92rem }
@@ -168,3 +166,56 @@ progress { width:100%; accent-color:var(--accent); height:18px; margin:10px 0 }
 .research .scroll { max-height:440px; overflow:auto }
 .research th { position:sticky; top:0; background:var(--wash) }
 @media (max-width:700px) { .runRow > span.row { grid-column:1/-1 } }
+
+.providerSummary { padding:14px 20px }
+.providerSummary summary span { margin-left:12px; display:inline-block }
+.providerSummary .badge { margin-left:4px }
+.library .facts { margin:0 }
+.removal { border-top:1px solid var(--line); padding-top:14px }
+.idLine { margin-top:10px }
+body:has(.drawer[open]) { overflow:hidden }
+.drawer {
+  margin:0 0 0 auto; width:min(580px,100%); max-width:100%;
+  height:100dvh; max-height:100dvh; padding:0; border:0; border-radius:12px 0 0 12px;
+  box-shadow:-8px 0 40px #102c4320;
+}
+.drawer[open] { display:grid; grid-template-rows:auto 1fr auto }
+.drawer h2,.drawer footer { padding:18px 24px; margin:0 }
+.drawer h2 { border-bottom:1px solid var(--line) }
+.drawer fieldset { overflow:auto; margin:0; padding:22px 24px; border:0 }
+.drawer footer { border-top:1px solid var(--line) }
+.drawer footer .row,.drawer footer [role=alert] { margin:0 }
+.drawer footer [role=alert] { margin-bottom:12px }
+.drawer .check { margin:0 }
+.setup > .bar:first-child,.plan > .bar:first-child,.setup .context { margin:0 }
+.picker { display:flex; gap:6px; align-items:end }
+.picker .field { flex:1 }
+.picker button { padding:7px 10px; height:40px; color:var(--accent) }
+.comparisonHead { display:flex; align-items:center; justify-content:space-between; gap:14px; margin:22px 0 14px }
+.comparisonHead .picker { width:min(60%,520px) }
+.setupHeading h1 { font-size:1.75rem }
+.readiness { flex:1; text-align:right }
+.flag { font:600 .87rem/1.4 "Segoe UI",system-ui,sans-serif; margin-top:3px; display:inline-block; border:0; border-radius:5px; padding:3px 9px }
+@media(max-width:999px){
+  .group .grid { gap:10px }
+}
+@media(max-width:700px){
+  .toast { font-size:.85rem; padding:9px 12px; white-space:nowrap }
+  .drawer { border-radius:0 }
+  .drawer h2,.drawer footer,.drawer fieldset { padding:16px }
+  .drawer fieldset { gap:12px }
+  .comparisonHead { display:grid }
+  .comparisonHead .picker { width:100% }
+  .readiness { flex:1 0 100%; text-align:left }
+  .setupHeading { position:static }
+  .setupHeading .row > button { flex:1 }
+  .setupHeading ~ section { scroll-margin-top:10px }
+  .picker button { padding-inline:7px }
+  .presetTabs { display:grid; grid-template-columns:repeat(3,1fr) }
+  .providerSummary summary span { display:block; margin:8px 0 0 }
+}
+
+.fieldIssue { color:#a3273d; margin-top:4px }
+
+.mockNotice { display:flex; align-items:center; flex-wrap:wrap; gap:5px 12px; background:#fff3da; color:#854900; padding:8px 12px; margin-bottom:14px; font-size:.9rem; border-radius:6px }
+.mockNotice button { border:0; background:none; color:var(--accent); padding:3px 0 }

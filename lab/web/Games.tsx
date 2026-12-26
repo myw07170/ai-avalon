@@ -2,7 +2,20 @@ import type { Inspection, searchGames } from "../server/inspect";
 import type { Run } from "./Runs";
 import { Select, ModelDetails } from "./shared";
 import { name, label, t, l } from "./i18n";
-import { useApi, Table, Badge, Filter, params, Pager, statusList, update, query, date, num, truth } from "./ui";
+import {
+  useApi,
+  Table,
+  Badge,
+  Filter,
+  params,
+  Pager,
+  statusList,
+  update,
+  query,
+  date,
+  num,
+  truth,
+} from "./ui";
 export function Games({ id, live }: { id: string; live: boolean }) {
   const q = params([
     "page",
@@ -166,7 +179,8 @@ function DecisionDetail({ d }: { d: Decision }) {
     <div className="detail">
       <code>{d.decisionId}</code>
       <p>
-        {date(d.startedAt)} → {date(d.finishedAt)} · {d.errorCategory ?? label(d.status)} · {num(d.latencyMs)} ms
+        {date(d.startedAt)} → {date(d.finishedAt)} · {d.errorCategory ?? label(d.status)} · {num(d.latencyMs)}{" "}
+        ms
       </p>
       <p>
         {t("Action")}　
@@ -257,6 +271,7 @@ export function Inspector({ run, game, live }: { run: Run; game: string; live: b
   );
   if (!x) return status;
   const { game: g, selected: a } = x;
+  const winningGroup = g.winner === "GOOD" || g.winner === "EVIL" ? g.groupAssignment?.[g.winner] : undefined;
   const choice = q.get("decision"),
     filter = q.get("filter");
   const decisions = x.decisions.filter(
@@ -291,6 +306,12 @@ export function Inspector({ run, game, live }: { run: Run; game: string; live: b
         </code>
         <div className="row">
           <Badge value={g.status} />
+          {g.winner && (
+            <strong className={winningGroup}>
+              {t("Winner")} · {label(g.winner)}
+              {winningGroup && " · " + winningGroup}　{label(g.winReason ?? "—")}
+            </strong>
+          )}
           <b>
             {t("Seed")} {g.seed}
           </b>
@@ -304,8 +325,8 @@ export function Inspector({ run, game, live }: { run: Run; game: string; live: b
         </div>
         <p>
           {t("Rules")} · {g.config?.missions.map((m) => m.teamSize + "/" + m.failsRequired).join(" · ")} (
-          {l("team size / fail threshold", "队伍人数 / 失败阈值")}) · {t("Rejection limit")} {g.config?.maxRejects}{" "}
-          · {t("Force pass on last attempt")} {truth(g.config?.forcePassOnLastAttempt)}
+          {l("team size / fail threshold", "队伍人数 / 失败阈值")}) · {t("Rejection limit")}{" "}
+          {g.config?.maxRejects} · {t("Force pass on last attempt")} {truth(g.config?.forcePassOnLastAttempt)}
         </p>
         {g.visible ? (
           <Table
@@ -321,9 +342,9 @@ export function Inspector({ run, game, live }: { run: Run; game: string; live: b
                   <small>{p.personaId}</small>
                 </>,
                 <b className={p.groupId}>{p.groupId}</b>,
-                p.harnessPresetId + " v" + p.harnessVersion,
+                (group ? name(group.harness) : p.harnessPresetId) + " v" + p.harnessVersion,
                 <>
-                  {p.modelPresetId} v{p.modelVersion}
+                  {group ? name(group.model) : p.modelPresetId} v{p.modelVersion}
                   {group && <ModelDetails model={group.model} frozen />}
                 </>,
               ];
@@ -358,7 +379,11 @@ export function Inspector({ run, game, live }: { run: Run; game: string; live: b
       </section>
       <div className="tabs">
         {[t("Timeline"), t("Decisions")].map((k, i) => (
-          <button key={k} aria-pressed={Number(q.get("section")) === i} onClick={() => update({ section: i })}>
+          <button
+            key={k}
+            aria-pressed={Number(q.get("section")) === i}
+            onClick={() => update({ section: i })}
+          >
             {k} · {i ? x.decisions.length : x.timeline.length}
           </button>
         ))}

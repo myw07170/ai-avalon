@@ -347,35 +347,27 @@ tbody tr:hover {
   padding: 10px 0;
 }
 .pairplot {
-  position: relative;
   display: grid;
-  gap: 12px;
+  gap: 8px;
 }
 .pairplot a {
   display: grid;
-  grid-template-columns: 30% 30% 40%;
+  grid-template-columns: auto auto auto 1fr minmax(100px, 24%);
   align-items: center;
-  font-size: 0.9rem;
+  gap: 8px;
+  font-size: 0.87rem;
 }
-.pairplot a > span {
-  display: block;
-  background: #f0f5fc;
-  padding: 5px 10px;
+.pairplot a > span:not(.seatstrip) {
+  background: var(--wash);
+  padding: 4px 8px;
   border-radius: 5px;
-  margin-right: 8px;
+  white-space: nowrap;
 }
-.pairplot a > .B {
+.pairplot a > span.B {
   background: #f2eefb;
 }
-.pairplot svg {
-  position: absolute;
-  top: 36%;
-  left: 13%;
-  width: 30%;
-  height: 28%;
-  stroke-width: 2.3;
-  pointer-events: none;
-  opacity: 0.9;
+.pairVerdict small {
+  font-size: 0.8rem;
 }
 .event {
   display: grid;
@@ -514,16 +506,6 @@ progress {
   .effect svg {
     font-size: 18px;
   }
-  .research > .tabs.sub {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding: 0;
-    gap: 4px;
-  }
-  .research > .tabs.sub button {
-    white-space: nowrap;
-    flex: none;
-  }
   .measure small {
     line-height: 1.6;
   }
@@ -577,13 +559,6 @@ progress {
     grid-template-columns: 1fr;
     gap: 8px;
   }
-  .pairplot a > span {
-    padding: 4px;
-    font-size: 0.77rem;
-  }
-  .pairplot small {
-    font-size: 0.74rem;
-  }
   .pairline > div:first-child {
     display: flex;
     gap: 10px;
@@ -615,20 +590,17 @@ progress {
 }
 .seatstrip {
   display: flex;
-  gap: 3px;
   flex-wrap: wrap;
-}
-.pairplot a > .seatstrip {
-  background: transparent;
-  padding: 0;
+  gap: 4px;
 }
 .seatstrip b {
-  font-size: 0.78rem;
-  text-align: center;
-  line-height: 1.2;
-  padding: 3px 5px;
+  display: inline-flex;
+  gap: 2px;
+  font-size: 0.8rem;
+  align-items: center;
+  padding: 2px 5px;
   border-radius: 4px;
-  background: #eaf3ff;
+  background: var(--wash);
 }
 .seatstrip .B {
   background: #f2eefb;
@@ -636,32 +608,42 @@ progress {
 .seatstrip small {
   color: inherit;
   font-weight: 600;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
-.pairplot a {
-  grid-template-columns: 19% 19% 36% 26%;
+.analysisSelect {
+  display: none;
 }
-.pairplot svg {
-  left: 9%;
-  width: 18%;
-}
-@media (max-width: 1070px) {
-  .pairplot a {
-    grid-template-columns: 29% 29% 42%;
+@media (max-width: 1100px) {
+  .pairline {
+    grid-template-columns: 1fr;
+    gap: 8px;
   }
-  .pairplot svg {
-    left: 12%;
-    width: 29%;
-  }
-  .pairplot a > .seatstrip {
-    display: none;
+  .pairline > div:first-child {
+    display: flex;
+    gap: 12px;
   }
 }
 @media (max-width: 700px) {
-  .tabs.sub button[aria-pressed="true"] {
-    background: #eaf3ff;
+  .pairplot a {
+    grid-template-columns: auto auto auto 1fr;
+    font-size: 0.8rem;
+    gap: 6px;
+  }
+  .pairplot a > span:not(.seatstrip) {
+    padding: 4px;
+  }
+  .pairVerdict {
+    text-align: right;
+  }
+  .seatstrip {
+    grid-row: 2;
+    grid-column: 1/-1;
   }
   .research > .tabs.sub {
+    display: none;
+  }
+  .analysisSelect {
+    display: block;
     margin-bottom: 14px;
   }
 }

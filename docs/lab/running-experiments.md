@@ -14,26 +14,26 @@ pnpm.cmd lab:dev
 打开 [本地 Lab](http://127.0.0.1:5173)。只安装 Lab 时也可以进入 lab 目录运行 `pnpm.cmd install --frozen-lockfile` 和 `pnpm.cmd dev`。无需启动正式游戏。保留运行服务的终端，关闭或刷新网页不会停止实验。
 
 1. 在 Dashboard 选择 **Reflection Comparison**。默认是五人中文桌，A 为 H2 Memory，B 为 H3 Reflective。
-2. 查看 Config Diff，预期只有 `memory.reflection` 从 none 变为 social_v1。可点 Preview Plan 检查前三个种子，或在 Resolved Config 核对配置与版本。
+2. 查看 Config Diff，展开 Field paths，预期只有反思字段 `memory.reflection` 从 none 变为 social_v1。可点 Preview Plan 检查前三个种子，或在 Resolved Config 核对配置与版本。
 3. 保留 Mock 和 10 个种子。在 Advanced settings 中可查看起始种子 1000、并发 1、调用上限 1000。直接点 **Start Experiment**，确认摘要中的 20 局、10 对，再点同名按钮。
 4. 在运行详情页查看真实完成数、当前游戏、配对、请求和近期事件。默认 Mock 可能在一秒内结束。点 **Runs** 可随时重新打开。
 5. 在 Results 查看完整配对、全部有效局及动作统计。Mock 使用离线策略，只能验证实验流程。即使选了远程模型也不会请求它们，不能据此评价大模型或反思的实际能力。
 
-自对弈每个种子一局。两种对抗每个种子两局，固定身份、座位、首任队长、人设、语言和规则，第二局交换负责好坏阵营的配置。每局独立初始化记忆。可以直接运行修改后的模板和填好名称的草稿。草稿 ID 可留空。Save As 用于保留可编辑的 Preset。
+自对弈每个种子一局。两种对抗每个种子两局，固定身份、座位、首任队长、人设、语言和规则，第二局交换负责好坏阵营的配置。每局独立初始化记忆。可以直接运行修改后的模板和填好名称的草稿。保存新实验时自动分配 ID。内置模板通过 Save As 保留可编辑副本。启动区显示运行规模和配置状态，点击非预期差异提示可查看字段及两组的值。缺少远程凭据时仍可预览和保存有效配置。
 
 ## 安全运行 Remote
 
 **实际运行可能收费。** 若仅验证流程，请继续使用 Mock。
 
 1. 按 [Lab 说明](../../lab/README.md) 在 `lab/.env.local` 填写 Lab 专属的 `LAB_QWEN_API_KEY` 和受信任的 `LAB_QWEN_BASE_URL`。使用套餐提供的 HTTPS 基础地址，客户端会追加 `/chat/completions`。不要在模型 ID、名称、描述、网页、导入文件或命令行参数中填写凭据。修改文件后重启 Lab。
-2. 在 Models & Providers 检查 Qwen Plan 的 Configured 状态。它仅检查本地配置，不发送探测请求。确认套餐已授权使用相应模型及兼容的参数。
-3. 创建 Model，填写真实 Model ID、Temperature、Max tokens、Timeout 和 Max retries。温度和输出上限留空时不发送对应参数。模型对抗需要两个不同的模型 ID，Harness 对抗使用同一模型。
+2. 在 Presets → Models 检查 Qwen Plan 的 Configured 状态。它仅检查本地配置，不发送探测请求。确认套餐已授权使用相应模型及兼容的参数。
+3. 创建 Model，填写真实 Provider model ID、Temperature、Max tokens、Timeout 和 Max retries。温度和输出上限留空时不发送对应参数。模型对抗需要两个不同的模型 ID，Harness 对抗使用同一模型。
 4. 在 Experiment Setup 选 Remote。首次验证可用一个种子、游戏并发 1，并按套餐限制设置模型请求并发和调用上限。检查确认页上的模型、深度思考、游戏数和两项并发，阅读费用提示，勾选授权后启动。
 5. Max API calls 限制本次 Run 全部座位的请求总数。重试、失败和取消前发出的请求都占预算。调用次数不能换算为固定费用。供应商的计费、Token 和限流策略由套餐决定，未知用量显示 N/A。
 
 ### 控制思考和并发
 
-在 **Models & Providers** 编辑 Qwen 模型。新实验默认关闭 **Deep thinking**，包括从旧模型预设启动的实验。首次开启时 **Thinking budget (tokens)** 预填 1024，可填 1–262144 的整数，清空后使用供应商默认预算。关闭时不发送预算。Max tokens 仍单独设置。请核对具体模型对[思考参数](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions)的支持。
+在 **Presets → Models** 编辑 Qwen 模型。新实验默认关闭 **Deep thinking**，包括从旧模型预设启动的实验。首次开启时 **Thinking budget (tokens)** 预填 1024，可填 1–262144 的整数，清空后使用供应商默认预算。关闭时不发送预算。Max tokens 仍单独设置。请核对具体模型对[思考参数](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions)的支持。
 
 在 **Experiment Setup → Advanced settings** 设置两项并发，各允许 1–256。
 

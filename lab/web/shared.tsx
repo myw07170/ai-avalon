@@ -1,4 +1,4 @@
-import { message, t } from "./i18n";
+import { message, t, l, name, label } from "./i18n";
 import type { ReactNode } from "react";
 import type { Library } from "../server/store";
 import type { Category, Preset, ProviderStatus, Presets, Experiment, Model } from "../core/presets";
@@ -43,7 +43,12 @@ export type Actions = {
   open: (e: Experiment) => void;
   notify: (s: string) => void;
 };
-export async function api<T>(path: string, method = "GET", input?: unknown, signal?: AbortSignal): Promise<T> {
+export async function api<T>(
+  path: string,
+  method = "GET",
+  input?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await fetch("/api/" + path, {
     signal,
     method,
@@ -58,18 +63,20 @@ export async function api<T>(path: string, method = "GET", input?: unknown, sign
   return body;
 }
 export function save<T extends Preset>(kind: Category, preset: T, update: boolean) {
+  if (!update) preset = { ...preset, id: singular[kind] + "-" + crypto.randomUUID() };
   return api<T>("presets/" + kind + (update ? "/" + preset.id : ""), update ? "PUT" : "POST", preset);
 }
 export function copy<T extends Preset>(p: T, blank = false): T {
   return {
     ...structuredClone(p),
-    name: blank ? "" : p.name.slice(0, 113) + " copy",
+    name: blank ? "" : name(p).slice(0, 113).trimEnd() + l(" copy", " 副本"),
     id: "",
     version: 1,
     description: blank ? "" : p.description,
   };
 }
-export const errorText = (e: unknown) => (e instanceof Error ? message(e.message) : message("Unexpected error."));
+export const errorText = (e: unknown) =>
+  e instanceof Error ? message(e.message) : message("Unexpected error.");
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="field">
@@ -176,46 +183,85 @@ export function Check({
 export function Metadata({
   item,
   update,
-  editing,
 }: {
   item: Preset;
-  update: (patch: Partial<Pick<Preset, "id" | "name" | "description">>) => void;
-  editing: boolean;
+  update: (patch: Partial<Pick<Preset, "name" | "description">>) => void;
 }) {
   return (
-    <div className="grid two">
+    <div className="grid">
       <Text label={t("Name")} value={item.name} onChange={(name) => update({ name })} />
       <Text
-        label={t("Preset ID")}
-        value={item.id}
-        disabled={editing}
-        placeholder="my-preset-v1"
-        onChange={(id) => update({ id })}
+        label={t("Description")}
+        value={item.description}
+        onChange={(description) => update({ description })}
       />
-      <div className="wide">
-        <Text
-          label={t("Description")}
-          value={item.description}
-          onChange={(description) => update({ description })}
-        />
-      </div>
     </div>
   );
+}
+
+export function presetName(item: Preset, items: readonly Preset[]) {
+  const display = name(item);
+  const same = items.filter((other) => name(other) === display && other.id !== item.id);
+  if (!same.length) return display;
+  let length = 8;
+  while (length < item.id.length && same.some((other) => other.id.slice(-length) === item.id.slice(-length)))
+    length++;
+  return display + " · " + item.id.slice(-length);
+}
+
+export function discardChanges() {
+  return confirm(l("Discard unsaved changes?", "放弃未保存的修改？"));
+}
+
+export function differenceLabel(path: string) {
+  const fields: Record<string, string> = {
+    "context.includePersona": t("Persona"),
+    "context.includePerspective": t("Perspective"),
+    "context.history.strategy": t("History"),
+    "context.history.windowSize": t("History window"),
+    "context.history.maxExcerptChars": t("Max excerpt chars"),
+    "context.history.maxCompressedChars": t("Max compressed chars"),
+    "memory.strategy": t("Memory"),
+    "memory.reflection": t("Reflection"),
+    "memory.windowSize": t("Memory window"),
+    "memory.maxRecentChars": t("Max recent chars"),
+    "memory.maxBeliefChars": t("Max belief chars"),
+    "memory.maxMemoryChars": t("Max memory chars"),
+    "model.providerProfileId": t("Provider profile"),
+    "model.model": t("Provider model ID"),
+    "model.temperature": t("Temperature"),
+    "model.maxTokens": t("Max tokens"),
+    "model.timeoutMs": t("Timeout (ms)"),
+    "model.maxRetries": t("Max retries"),
+    "model.enableThinking": t("Deep thinking"),
+    "model.thinkingBudget": t("Thinking budget (tokens)"),
+  };
+  return fields[path] ?? label(path);
+}
+export function differenceValue(path: string, value: unknown) {
+  if (value == null) return t("Provider default");
+  if (typeof value === "boolean") return value ? t("On") : t("Off");
+  return path.startsWith("model.") ? String(value) : label(String(value));
 }
 export const Json = ({ value }: { value: unknown }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
 export function thinkingSummary(model: Model) {
   if (model.providerProfileId === "mock") return "—";
   if (model.enableThinking === undefined) return t("Provider default");
   if (!model.enableThinking) return t("Off");
-  return t("On") + " · " + (model.thinkingBudget == null ? t("Provider default") : model.thinkingBudget + " tokens");
+  return (
+    t("On") +
+    " · " +
+    (model.thinkingBudget == null ? t("Provider default") : model.thinkingBudget + " tokens")
+  );
 }
 export function ModelDetails({ model, frozen = false }: { model: Model; frozen?: boolean }) {
   if (model.providerProfileId === "mock") return <p>{t("Offline simulation · No API calls")}</p>;
   return (
     <p>
-      {model.model} · {t("Temperature")} {model.temperature ?? t("default")} · {model.maxTokens ?? t("Default")}{" "}
-      tokens · {model.timeoutMs} ms · {model.maxRetries} {t("retries")}
-      {" · "}{t("Deep thinking")} {frozen || model.enableThinking !== undefined ? thinkingSummary(model) : t("Off")}
+      {model.model} · {t("Temperature")} {model.temperature ?? t("default")} ·{" "}
+      {model.maxTokens ?? t("Default")} tokens · {model.timeoutMs} ms · {model.maxRetries} {t("retries")}
+      {" · "}
+      {t("Deep thinking")} {frozen || model.enableThinking !== undefined ? thinkingSummary(model) : t("Off")}
     </p>
   );
 }

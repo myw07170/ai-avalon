@@ -5,7 +5,15 @@ import type { GameSummary, Page } from "../core/records";
 import type { Comparison, ExportJob, ExportFile } from "../core/comparison";
 import { type Run, RunList, selection } from "./Runs";
 import { t, label, language, l, name } from "./i18n";
-import { api, errorText, Select, thinkingSummary, type Data } from "./shared";
+import {
+  api,
+  errorText,
+  differenceLabel,
+  differenceValue,
+  Select,
+  thinkingSummary,
+  type Data,
+} from "./shared";
 import { Table, Pager, Filter, num, pct, query, update, useApi, scopeLabel, Bar } from "./ui";
 type EvaluationResult = Evaluation & { generatedAt: string };
 const key = (r: Row) => [r.id, r.scope, r.group ?? "all", r.field, r.unit].join("/");
@@ -43,7 +51,9 @@ function Measures({ data, rows, run }: { data: Data; rows: Row[]; run: Run }) {
         const max =
           first.unit === "rate"
             ? 1
-            : Math.max(...rows.filter((r) => r.unit === first.unit && r.id === first.id).map((r) => r.value ?? 0));
+            : Math.max(
+                ...rows.filter((r) => r.unit === first.unit && r.id === first.id).map((r) => r.value ?? 0),
+              );
         return (
           <div key={id} className="measure">
             <div>
@@ -164,6 +174,10 @@ function Effect({ result: r }: { result: Evaluation }) {
     </div>
   );
 }
+function QualityWarnings({ result }: { result: Evaluation }) {
+  const warnings = result.quality.warnings.filter((w) => w !== "mock_only");
+  return warnings.length ? <p className="warning">{warnings.map(label).join(" ")}</p> : null;
+}
 function Pairs({ run, result }: { run: Run; result: Evaluation }) {
   const page = Number(query().get("page")) || 0;
   const outcome = query().get("outcome");
@@ -184,6 +198,7 @@ function Pairs({ run, result }: { run: Run; result: Evaluation }) {
   return (
     <>
       <Effect result={result} />
+      <QualityWarnings result={result} />
       <p>
         {l(
           "Each seed fixes roles, seats, personas and leader. Only the group controlling each faction changes.",
@@ -194,7 +209,12 @@ function Pairs({ run, result }: { run: Run; result: Evaluation }) {
         <Filter
           id="outcome"
           title={t("Outcome")}
-          options={{ A: t("A wins both"), B: t("B wins both"), split: t("split"), incomplete: t("incomplete") }}
+          options={{
+            A: t("A wins both"),
+            B: t("B wins both"),
+            split: t("split"),
+            incomplete: t("incomplete"),
+          }}
         />
         {result.metrics
           .filter((r) => r.id === "G10" && r.status !== "disabled")
@@ -216,13 +236,19 @@ function Pairs({ run, result }: { run: Run; result: Evaluation }) {
           <div className="pairplot">
             {[0, 1].map((i) => {
               const g = p.games.find((v) => v.gameId.endsWith("-" + (i + 1)));
+              const winner = g?.winner ? ((g.winner === "GOOD") !== Boolean(i) ? "A" : "B") : null;
               return (
                 <a key={i} href={g ? "#runs/" + run.runId + "/games/" + g.gameId : undefined}>
+                  <strong>
+                    {t("Game")} {i + 1}
+                  </strong>
                   <span className={i ? "B" : "A"}>
-                    {i ? "B" : "A"} <span className="good">{t("Good")}</span> {g?.winner === "GOOD" ? "✓" : ""}
+                    {i ? "B" : "A"} <span className="good">{t("Good")}</span>{" "}
+                    {g?.winner === "GOOD" ? "✓" : ""}
                   </span>
                   <span className={i ? "A" : "B"}>
-                    {i ? "A" : "B"} <span className="evil">{t("Evil")}</span> {g?.winner === "EVIL" ? "✓" : ""}
+                    {i ? "A" : "B"} <span className="evil">{t("Evil")}</span>{" "}
+                    {g?.winner === "EVIL" ? "✓" : ""}
                   </span>
                   <span className="seatstrip">
                     {p.seats.map((s) => {
@@ -239,14 +265,15 @@ function Pairs({ run, result }: { run: Run; result: Evaluation }) {
                       );
                     })}
                   </span>
-                  <small>{g ? label(g.winReason ?? g.status) + " ↗" : label("not_generated")}</small>
+                  <div className="pairVerdict">
+                    {winner && <strong className={winner}>{l(winner + " wins", winner + " 组胜")}</strong>}
+                    <small>
+                      {g ? label(g.winReason ?? g.failureReason ?? g.status) + " ↗" : label("not_generated")}
+                    </small>
+                  </div>
                 </a>
               );
             })}
-            <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
-              <path d="M0 0L100 40" stroke="#125acf" />
-              <path d="M0 40L100 0" stroke="#7654b8" />
-            </svg>
           </div>
           <span>
             {p.outcome === "A"
@@ -335,6 +362,19 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
   const prefix = "#runs/" + run.runId + "/games";
   return (
     <div className="research">
+      <div className="analysisSelect">
+        <Select
+          label={l("Analysis view", "分析视图")}
+          value={view}
+          onChange={(v) => update({ view: Number(v) })}
+        >
+          {views.map((v, i) => (
+            <option key={v} value={i}>
+              {t(v)}
+            </option>
+          ))}
+        </Select>
+      </div>
       <div className="tabs sub">
         {views.map((v, i) => (
           <button
@@ -358,12 +398,6 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
         </div>
         {view === 0 && (
           <>
-            <p>
-              {t("Research question")}　{e.researchQuestion || "—"}
-            </p>
-            <p>
-              {t("Hypothesis")}　{e.hypothesis || "—"}
-            </p>
             <Effect result={r} />
             <div className="totals">
               {[
@@ -378,12 +412,15 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
                 </div>
               ))}
             </div>
-            {q.warnings.some((w) => w !== "mock_only") && (
-              <p className="warning">
-                {q.warnings
-                  .filter((w) => w !== "mock_only")
-                  .map(label)
-                  .join(" ")}
+            <QualityWarnings result={r} />
+            {e.researchQuestion && (
+              <p>
+                {t("Research question")}　{e.researchQuestion}
+              </p>
+            )}
+            {e.hypothesis && (
+              <p>
+                {t("Hypothesis")}　{e.hypothesis}
               </p>
             )}
             <div className="columns">
@@ -397,8 +434,8 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
                       {" · "}
                       {g.model.model}
                       <small>
-                        {g.harness.context.history.strategy} · {g.harness.memory.strategy} ·{" "}
-                        {g.harness.memory.reflection}
+                        {label(g.harness.context.history.strategy)} · {label(g.harness.memory.strategy)} ·{" "}
+                        {label(g.harness.memory.reflection ?? "none")}
                       </small>
                     </div>
                   ),
@@ -413,11 +450,16 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
               .filter((d) => d.kind !== "display")
               .map((d) => (
                 <p key={d.path}>
-                  <code>{d.path}</code>　{String(d.a)} → {String(d.b)}　{label(d.kind)}
+                  <span title={d.path}>{differenceLabel(d.path)}</span>　{differenceValue(d.path, d.a)} →{" "}
+                  {differenceValue(d.path, d.b)}　{label(d.kind)}
                 </p>
               ))}
             <h3>{scopeLabel(scope)}</h3>
-            <Measures data={data} rows={rows.filter((row) => ["G01", "G02", "G03"].includes(row.id))} run={run} />
+            <Measures
+              data={data}
+              rows={rows.filter((row) => ["G01", "G02", "G03"].includes(row.id))}
+              run={run}
+            />
             {Object.entries(q.excluded).map(([k, n]) => (
               <small key={k}>
                 {label(k)} · {n}
@@ -458,7 +500,14 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
             <Measures data={data} run={run} rows={r.metrics.filter((row) => row.id.startsWith("R"))} />
             <h3>{t("Decisions")}</h3>
             <Table
-              heads={[t("Group"), t("Committed"), t("Uncommitted"), t("Automatic"), t("fallback"), t("rescue")]}
+              heads={[
+                t("Group"),
+                t("Committed"),
+                t("Uncommitted"),
+                t("Automatic"),
+                t("fallback"),
+                t("rescue"),
+              ]}
               rows={r.observations.map((o) => [
                 o.group ?? t("Total"),
                 o.committed,
@@ -481,7 +530,9 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
         {view === 4 && (
           <>
             <Measures data={data} run={run} rows={r.metrics.filter((row) => row.id.startsWith("E"))} />
-            <h3>{l("Consumption by attempt status · replays overlap", "按尝试状态统计消耗 · 重跑为重叠子集")}</h3>
+            <h3>
+              {l("Consumption by attempt status · replays overlap", "按尝试状态统计消耗 · 重跑为重叠子集")}
+            </h3>
             <Table
               heads={[
                 t("Group"),
@@ -578,7 +629,9 @@ export function ExportPanel(props: ExportProps) {
 }
 function ExportForm({ ids, baseline, limited, stamp }: ExportProps) {
   const storage = "lab.export." + ids.join() + baseline + stamp;
-  const [format, choose] = useState(sessionStorage.getItem(storage + ".format") ?? (limited ? "html" : "bundle"));
+  const [format, choose] = useState(
+    sessionStorage.getItem(storage + ".format") ?? (limited ? "html" : "bundle"),
+  );
   const [lang, setLang] = useState(
     sessionStorage.getItem(storage + ".lang") ?? localStorage.getItem("lab.report") ?? "zh",
   );
@@ -707,7 +760,9 @@ function executionRows({ studies }: Comparison) {
   if (!snapshots.some(({ experiment }) => experiment.executionMode === "remote")) return rows;
   rows.push([
     t("Request concurrency"),
-    ...snapshots.map(({ experiment: e }) => e.executionMode === "remote" ? e.requestConcurrency ?? e.concurrency : "—"),
+    ...snapshots.map(({ experiment: e }) =>
+      e.executionMode === "remote" ? (e.requestConcurrency ?? e.concurrency) : "—",
+    ),
   ]);
   for (const key of ["groupA", "groupB"] as const) {
     if (!snapshots.some((s) => s[key])) continue;
@@ -739,7 +794,9 @@ export function Compare({ data }: { data: Data }) {
     <>
       <div className="heading">
         <h1>{t("Compare")}</h1>
-        {ids.length > 0 && <button onClick={() => (location.hash = "compare")}>{t("Clear selection")}</button>}
+        {ids.length > 0 && (
+          <button onClick={() => (location.hash = "compare")}>{t("Clear selection")}</button>
+        )}
       </div>
       {ids.length < 2 ? (
         <>
@@ -752,7 +809,8 @@ export function Compare({ data }: { data: Data }) {
             <Select label={t("Baseline run")} value={baseline} onChange={(baseline) => update({ baseline })}>
               {ids.map((id) => (
                 <option key={id} value={id}>
-                  {c?.studies.find((s) => s.run.runId === id)?.run.snapshot.experiment.name} · {id.slice(0, 8)}
+                  {c?.studies.find((s) => s.run.runId === id)?.run.snapshot.experiment.name} ·{" "}
+                  {id.slice(0, 8)}
                 </option>
               ))}
             </Select>
@@ -822,7 +880,9 @@ export function Compare({ data }: { data: Data }) {
                     ...executionRows(c),
                     [
                       t("Requests"),
-                      ...c.studies.map(({ run: r }) => r.reserved + " / " + r.snapshot.experiment.maxApiCalls),
+                      ...c.studies.map(
+                        ({ run: r }) => r.reserved + " / " + r.snapshot.experiment.maxApiCalls,
+                      ),
                     ],
                     ...[0, 1].flatMap((i) =>
                       [t("Model"), "Harness"].map((title, j) => [

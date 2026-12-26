@@ -66,7 +66,7 @@ Usage 按实验列出运行次数、种子、局数和用量，点实验查看�
 
 ## 本地配置
 
-无需密钥即可建立全部配置。Experiment Setup 自动校验，点击 Preview Plan 查看开局。通过 Save As 填写新 ID 及名称，刷新后从 Dashboard 的 Recently edited 重新打开。配置位于仓库根目录 lab-data/presets/。运行记录由 Node 24 内置 SQLite 存入 lab-data/runs/lab.sqlite，停止 Lab 后再备份整个 runs 目录。
+无需密钥即可建立全部配置。Experiment Setup 自动校验，点击 Preview Plan 查看开局。新实验点 Save Preset，内置模板点 Save As，已有实验点 Save changes。预设 ID 自动生成，可在 Presets 的技术详情中复制。刷新后可从 Dashboard 的 Recently edited 重新打开。在实验配置的模型、策略、场景或评价旁点“＋”或“复制调整”，在抽屉中点“保存并使用”即可创建独立预设并选中。配置位于仓库根目录 lab-data/presets/。运行记录由 Node 24 内置 SQLite 存入 lab-data/runs/lab.sqlite，停止 Lab 后再备份整个 runs 目录。
 
 Remote 必须选择有效的远程模型并在确认页勾选付费授权。Max API calls 包含重试、已发出的失败请求和结果未知的保留额度。它不限制实际金额。服务重启不会自动调用模型。请先阅读[费用及中断说明](../docs/lab/running-experiments.md)。
 
@@ -78,7 +78,7 @@ if (-not (Test-Path -LiteralPath .\lab\.env.local)) {
 }
 ```
 
-在 lab/.env.local 填写 LAB_QWEN_API_KEY 和 LAB_QWEN_BASE_URL，再启动 Lab。不要在页面或配置 JSON 填写凭据。Models & Providers → New model 中填写 Preset ID、名称、实际 Model ID 和参数，多个模型均可引用 Qwen Plan。Configured 仅表示已配置，未验证连通性。模型对比模板需选两个不同的模型。Smoke 仍仅接受 LAB_LLM_PROVIDER=mock，进程值优先，缺省为 mock。原 LAB_LLM_MODEL、LAB_LLM_API_KEY、LAB_LLM_BASE_URL 保留空白，不参与 Qwen 解析。
+在 lab/.env.local 填写 LAB_QWEN_API_KEY 和 LAB_QWEN_BASE_URL，再启动 Lab。不要在页面或配置 JSON 填写凭据。Presets → Models → New model 中填写名称、Provider model ID 和参数，多个模型均可引用 Qwen Plan。Configured 仅表示已配置，未验证连通性。模型对比模板需选两个不同的模型。Smoke 仍仅接受 LAB_LLM_PROVIDER=mock，进程值优先，缺省为 mock。原 LAB_LLM_MODEL、LAB_LLM_API_KEY、LAB_LLM_BASE_URL 保留空白，不参与 Qwen 解析。
 
 Smoke 摘要使用 seed 42、五名 AI 和 lab-smoke-v1。任务按结算顺序显示。决策总数包括自动动作，不含系统推进和确认身份。耗时为本次建局到结束的毫秒数。固定种子的复现断言见独立测试。不会把私人动作或完整对局写入磁盘。
 

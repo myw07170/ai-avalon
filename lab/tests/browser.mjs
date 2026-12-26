@@ -52,67 +52,74 @@ try {
     const response = await page.request.get(origin + "/@fs/" + resolve(path).replaceAll("\\", "/"));
     assert.equal(response.status(), 403);
   }
-  await click("Models & Providers");
+  await click("Presets");
+  await page.getByRole("button", { name: /^Models ·/ }).click();
   await show("Not configured");
   for (const id of ["alpha", "beta"]) {
     await click("+ New model");
     await field("Name").fill("Test " + id);
-    await field("Preset ID").fill(id);
-    await field("Model ID").fill("test-" + id);
+    assert.equal(await field("Preset ID").count(), 0);
+    await field("Provider model ID").fill("test-" + id);
     await click("Save Preset");
     await show("test-" + id);
   }
   await image("models");
+  await page.goto(origin + "/#models-providers");
+  await page.waitForURL(/#presets\/models$/);
+  await show("test-beta");
   await click("Experiment Setup");
   await click("+ New experiment");
   await field("Name").fill("Self trial");
-  await field("Preset ID").fill("self-trial");
+  assert.equal(await field("Preset ID").count(), 0);
   await field("Players").selectOption("7");
   await field("Language").selectOption("en");
   await click("Save Preset");
   await show("Experiment saved");
   await field("Seed count").fill("12");
-  await click("Save Preset");
+  await click("Save changes");
   await page.getByText("Self trial · v2", { exact: true }).waitFor({ state: "attached" });
   await field("Experiment preset").selectOption("self-play-v1");
   await field("Experiment mode").selectOption("model_vs_model");
   await field("Execution mode").selectOption("remote");
-  await field("Group B model").selectOption("alpha");
+  const [alpha] = await field("Group A model").selectOption({ label: "Test alpha · test-alpha" });
+  assert.match(alpha, /^model-[0-9a-f-]{36}$/);
+  await field("Group B model").selectOption(alpha);
   await show("Choose two distinct provider/model IDs.");
-  await field("Group B model").selectOption("beta");
+  const [beta] = await field("Group B model").selectOption({ label: "Test beta · test-beta" });
   await click("Preview Plan");
   await show("20 games · 10 pairs");
   await show("Qwen Plan is not configured. Remote execution is blocked.");
-  await click("Start Experiment");
-  await page.getByRole("dialog").getByRole("alert").filter({ hasText: "LAB_QWEN_API_KEY" }).waitFor();
-  await click("Cancel");
+  assert(await button("Start Experiment").isDisabled());
+  await page.getByRole("link", { name: /Configure provider/ }).waitFor();
   await page.locator("article.preview").first().waitFor();
   assert.equal(await page.locator("article.preview").count(), 6);
   await image("preview");
   await click("Save As");
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("Model trial");
-  await dialog.getByLabel("Preset ID").fill("trial");
+  assert.equal(await dialog.getByLabel("Preset ID").count(), 0);
   await click("Save copy");
   await show("Experiment saved");
   await page.reload();
   await click("Dashboard");
   await page.getByRole("button", { name: /Model trial/ }).click();
-  assert.equal(await field("Group B model").inputValue(), "beta");
+  assert.equal(await field("Group B model").inputValue(), beta);
   await field("Seed count").fill("0");
   await page.getByRole("alert").filter({ hasText: "seedCount" }).waitFor();
+  page.once("dialog", (d) => d.accept());
   await click("Reset");
   assert.equal(await field("Seed count").inputValue(), "10");
   await field("Experiment preset").selectOption("reflection-comparison-v1");
-  await show("memory.reflection");
+  await show("Reflection");
   await field("Group A harness").selectOption("baseline-v1");
-  await show("context.history.strategy");
+  await show("History");
+  await page.getByRole("button", { name: /2 unexpected differences/ }).waitFor();
   await page.evaluate(() => window.scrollTo(0, 0));
   await image("setup");
   await click("Presets");
   await click("Copy");
   await field("Name").fill("Custom harness");
-  await field("Preset ID").fill("custom-h");
+  assert.equal(await field("Preset ID").count(), 0);
   await field("Memory").selectOption("hybrid");
   await click("Save Preset");
   await show("Custom harness");
@@ -130,10 +137,13 @@ try {
   await show("Custom harness");
   await image("presets");
   await click("Dashboard");
+  page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: /Reflection Comparison/ }).click();
-  await show("memory.reflection");
+  await show("Reflection");
   await click("Start Experiment");
   await dialog.getByText("20 games · 10 pairs").waitFor();
+  await dialog.getByText("Scenario", { exact: true }).waitFor();
+  await dialog.getByText("Evaluation", { exact: true }).waitFor();
   await page.screenshot({ path: join(cache, "confirmation.png") });
   assert.equal(await dialog.getByText("10 from 1000").count(), 1);
   await dialog.getByRole("button", { name: "Start Experiment" }).press("Enter");
@@ -168,7 +178,8 @@ try {
   await image("results");
   const metrics = await page.evaluate(
     async (id) =>
-      (await (await fetch("/api/runs/" + id + "/evaluation", { headers: { "x-avalon-lab": "1" } })).json()).result,
+      (await (await fetch("/api/runs/" + id + "/evaluation", { headers: { "x-avalon-lab": "1" } })).json())
+        .result,
     runId,
   );
   assert.equal(new Set(metrics.metrics.map((m) => m.id)).size, 16);
@@ -321,7 +332,9 @@ try {
     assert.equal(count("SELECT count(*) n FROM llm_calls WHERE runId=?"), 0);
     const summary = JSON.parse(db.prepare("SELECT data FROM run_summaries WHERE runId=?").get(runId).data);
     assert.equal(
-      count("SELECT count(commitIndex) n FROM decisions JOIN game_attempts USING(gameAttemptId) WHERE runId=?"),
+      count(
+        "SELECT count(commitIndex) n FROM decisions JOIN game_attempts USING(gameAttemptId) WHERE runId=?",
+      ),
       summary.decisions,
     );
     console.log("Reflection results", JSON.stringify(summary));
@@ -338,6 +351,9 @@ try {
   await page.keyboard.press("Tab");
   assert(await page.evaluate(() => document.activeElement.matches(":focus-visible")));
   await image("mobile-results");
+  await field("Analysis view").selectOption("2");
+  await page.locator(".pairline").first().waitFor();
+  assert(await page.locator(".tabs.sub").isHidden());
   assert(
     await page
       .locator(".sample .scroll")
@@ -352,19 +368,122 @@ try {
   assert(await dialog.getByRole("button", { name: "Start Experiment" }).isDisabled());
   await click("Cancel");
   await click("Menu");
-  await click("Models & Providers");
+  await click("Presets");
+  await page.getByRole("button", { name: /^Models ·/ }).click();
   await show("Configured");
   await show("test-beta");
-  for (const nav of ["Dashboard", "Experiment Setup", "Runs", "Presets", "Models & Providers"]) {
+  for (const nav of ["Dashboard", "Experiment Setup", "Runs", "Presets"]) {
     await page.setViewportSize({ width: 360, height: 780 });
     await click("Menu");
     await click(nav);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), nav);
   }
+  // Check nested creation, isolation and recovery in a Chinese experiment draft.
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await click("中文");
+  await click("实验配置");
+  await field("实验预设").selectOption("reflection-comparison-v1");
+  await field("种子数").fill("13");
+  const drawerName = dialog.getByLabel("名称", { exact: true });
+  await click("复制调整场景");
+  assert.match(await drawerName.inputValue(), /副本$/);
+  await drawerName.fill("中文场景");
+  await page.screenshot({ path: join(cache, "drawer-zh.png") });
+  await click("保存并使用");
+  await dialog.waitFor({ state: "hidden" });
+  const scenario = await field("场景").inputValue();
+  assert.match(scenario, /^scenario-[0-9a-f-]{36}$/);
+  await click("复制调整场景");
+  await drawerName.fill("中文场景");
+  await click("保存并使用");
+  await dialog.waitFor({ state: "hidden" });
+  const second = await field("场景").inputValue();
+  assert.notEqual(second, scenario);
+  assert.equal(
+    await field("场景")
+      .locator("option")
+      .filter({ hasText: /中文场景 · [a-f0-9]{8}/ })
+      .count(),
+    2,
+  );
+  await click("新建评价方案");
+  await drawerName.fill("评价副本");
+  await click("保存并使用");
+  await dialog.waitFor({ state: "hidden" });
+  assert.match(await field("评价方案").inputValue(), /^evaluation-/);
+  await click("复制调整A 组 策略");
+  await drawerName.fill("策略一");
+  await click("保存并使用");
+  await dialog.waitFor({ state: "hidden" });
+  assert.match(await field("A 组 策略").inputValue(), /^harness-/);
+  assert.equal(await field("B 组 策略").inputValue(), "reflective-v1");
+  await click("新建共享模型");
+  await drawerName.fill("共享测试");
+  await dialog.getByLabel("供应商模型 ID").fill("shared");
+  await click("保存并使用");
+  await dialog.waitFor({ state: "hidden" });
+  const modelId = await field("共享模型").inputValue();
+  assert.match(modelId, /^model-/);
+  await page.locator(".group .spec strong").filter({ hasText: "共享测试" }).nth(1).waitFor();
+  assert.equal(await field("种子数").inputValue(), "13");
+  page.once("dialog", (d) => d.dismiss());
+  await field("实验预设").selectOption("self-play-v1");
+  assert.equal(await field("实验预设").inputValue(), "reflection-comparison-v1");
+  await page.reload();
+  await page.locator(".readiness .flag").waitFor();
+  assert.equal(await field("共享模型").inputValue(), modelId);
+  await image("setup-zh");
+  await page.getByRole("button", { name: /更改执行方式/ }).click();
+  assert(await field("执行方式").evaluate((el) => document.activeElement === el));
+  assert.equal(await field("执行方式").inputValue(), "mock");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.setViewportSize({ width: 360, height: 780 });
+  await image("mobile-setup-zh");
+  await click("复制调整共享模型");
+  await drawerName.fill("不应保存");
+  await page.screenshot({ path: join(cache, "mobile-drawer-zh.png") });
+  assert(await dialog.evaluate((el) => el.offsetWidth === innerWidth && el.scrollWidth <= innerWidth));
+  page.once("dialog", (d) => d.dismiss());
+  await page.keyboard.press("Escape");
+  assert(await dialog.isVisible());
+  page.once("dialog", (d) => d.accept());
+  await click("取消");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await field("共享模型").inputValue(), modelId);
+  assert.equal(await field("种子数").inputValue(), "13");
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto(origin + "/#presets/scenarios");
+  await page
+    .locator(".list button")
+    .filter({ hasText: second.slice(-8) })
+    .click();
+  await click("编辑");
+  await drawerName.fill("中文场景改名");
+  await click("保存预设");
+  await show("中文场景改名");
+  await page.getByText("技术详情", { exact: true }).click();
+  const edited = JSON.parse(await page.locator(".library pre").innerText());
+  assert.equal(edited.id, second);
+  assert.equal(edited.version, 2);
+  assert.equal(edited.name, "中文场景改名");
+  await click("实验配置");
+  assert.equal(await field("场景").inputValue(), second);
+  await click("另存为");
+  await drawerName.fill("实验甲");
+  await click("保存副本");
+  await dialog.waitFor({ state: "hidden" });
+  const savedId = await field("实验预设").inputValue();
+  assert.match(savedId, /^experiment-/);
+  const stored = JSON.parse(readFileSync(join(root, "presets", "experiments", savedId + ".json"), "utf8"));
+  assert.equal(stored.groupA.modelPresetId, modelId);
+  assert.equal(stored.groupB.modelPresetId, modelId);
+  assert.equal(stored.scenarioPresetId, second);
   for (const f of readdirSync("dist/assets"))
     assert(!readFileSync(join("dist/assets", f), "utf8").includes(marker));
   assert.deepEqual(errors, []);
-  console.log("Browser checks passed · Chromium · CRUD / compare / pause / restart / resume / usage / isolation");
+  console.log(
+    "Browser checks passed · Chromium · CRUD / compare / pause / restart / resume / usage / isolation",
+  );
 } catch (error) {
   console.error(errors);
   console.error(

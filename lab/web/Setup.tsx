@@ -1,11 +1,16 @@
 import { name, t, l, label, message } from "./i18n";
 import { useEffect, useRef, useState } from "react";
-import type { Experiment, Group } from "../core/presets";
+import { PresetDrawer, type ComponentKind, type EditRequest } from "./Library";
+import type { Experiment, Group, Preset } from "../core/presets";
 import { Launch } from "./Launch";
 import {
   api,
   copy,
   errorText,
+  presetName,
+  discardChanges,
+  differenceLabel,
+  differenceValue,
   Field,
   Json,
   Metadata,
@@ -21,67 +26,118 @@ import {
 } from "./shared";
 
 const modeLabel = label;
+
+type Create = (request: EditRequest, apply: (id: string) => void) => void;
+function Picker({
+  kind,
+  title,
+  value,
+  update,
+  data,
+  create,
+  remoteOnly = false,
+}: {
+  kind: ComponentKind;
+  title: string;
+  value: string | null;
+  update: (id: string) => void;
+  data: Data;
+  create: Create;
+  remoteOnly?: boolean;
+}) {
+  const items: Preset[] = data.catalog[kind];
+  const options = items.filter(
+    (item) => !remoteOnly || ("model" in item && item.providerProfileId !== "mock"),
+  );
+  const current = options.find((p) => p.id === value);
+  const add = l("New ", "新建") + title;
+  const customize = l("Customize ", "复制调整") + title;
+  return (
+    <div className="picker">
+      <Select label={title} value={current?.id ?? ""} onChange={update}>
+        {(!current || kind === "models") && (
+          <option value="" disabled>
+            {kind === "models" ? t("Select a model") : l("Select a preset", "请选择预设")}
+          </option>
+        )}
+        {options.map((p) => (
+          <option key={p.id} value={p.id}>
+            {presetName(p, items)}
+            {"model" in p ? " · " + p.model : ""}
+          </option>
+        ))}
+      </Select>
+      <button aria-label={add} title={add} onClick={() => create({ kind }, update)}>
+        ＋
+      </button>
+      {current && (
+        <button
+          aria-label={customize}
+          title={customize}
+          onClick={() => create({ kind, source: current }, update)}
+        >
+          {l("Customize", "复制调整")}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function GroupPanel({
   title,
   value,
   update,
   data,
   mode,
+  create,
 }: {
   title: string;
   value: Group;
   update: (patch: Partial<Group>) => void;
   data: Data;
   mode: Experiment["experimentMode"];
+  create: Create;
 }) {
-  const { harnesses, models } = data.catalog;
-  const harness = harnesses.find((h) => h.id === value.harnessPresetId);
-  const model = models.find((m) => m.id === value.modelPresetId);
+  const harness = data.catalog.harnesses.find((h) => h.id === value.harnessPresetId);
+  const model = data.catalog.models.find((m) => m.id === value.modelPresetId);
   return (
     <section className={"panel group " + mode}>
       <h2>{title}</h2>
       <div className="grid">
         {mode !== "model_vs_model" && (
-          <Select
-            label={title + " " + t("harness")}
+          <Picker
+            {...{ data, create }}
+            kind="harnesses"
+            title={title + " " + t("harness")}
             value={value.harnessPresetId}
-            onChange={(harnessPresetId) => update({ harnessPresetId })}
-          >
-            {harnesses.map((h) => (
-              <option key={h.id} value={h.id}>
-                {name(h)}
-              </option>
-            ))}
-          </Select>
+            update={(harnessPresetId) => update({ harnessPresetId })}
+          />
+        )}
+        {mode !== "harness_vs_harness" && (
+          <Picker
+            {...{ data, create }}
+            kind="models"
+            title={title + " " + t("model")}
+            value={value.modelPresetId}
+            remoteOnly={mode === "model_vs_model"}
+            update={(modelPresetId) => update({ modelPresetId })}
+          />
         )}
         {harness && (
           <div className="spec">
-            <strong>{name(harness)}</strong>
+            <strong>{presetName(harness, data.catalog.harnesses)}</strong>
             <p>
-              {label(harness.context.history.strategy)} {t("history")} · {label(harness.memory.strategy)}{" "}
-              {t("memory")} · {label(harness.memory.reflection ?? "none")} {t("reflection")}
+              {t("History")} · {label(harness.context.history.strategy)}
+              <br />
+              {t("Memory")} · {label(harness.memory.strategy)}
+              <br />
+              {t("Reflection")} · {label(harness.memory.reflection ?? "none")}
             </p>
           </div>
         )}
-        {mode !== "harness_vs_harness" && (
-          <Select
-            label={title + " " + t("model")}
-            value={value.modelPresetId ?? ""}
-            onChange={(id) => update({ modelPresetId: id || null })}
-          >
-            <option value="">{t("Select a model")}</option>
-            {models
-              .filter((m) => mode !== "model_vs_model" || m.providerProfileId !== "mock")
-              .map((m) => (
-                <option key={m.id} value={m.id}>
-                  {name(m)} · {m.model}
-                </option>
-              ))}
-          </Select>
-        )}
         {model && (
           <div className="spec">
-            <strong>{name(model)}</strong>
+            <strong>{presetName(model, data.catalog.models)}</strong>
             <ModelDetails model={model} />
           </div>
         )}
@@ -93,7 +149,6 @@ function GroupPanel({
     </section>
   );
 }
-
 function Preview({ report }: { report: Report }) {
   const preview = report.preview!;
   const { groupA, groupB } = report.snapshot;
@@ -102,7 +157,9 @@ function Preview({ report }: { report: Report }) {
       <h3>
         {report.gameCount} {t("games")} · {report.pairCount} {t("pairs")}
       </h3>
-      <p>{l("First seeds shown. Seeds reproduce openings only.", "展示前几个种子，仅保证初始条件可复现。")}</p>
+      <p>
+        {l("First seeds shown. Seeds reproduce openings only.", "展示前几个种子，仅保证初始条件可复现。")}
+      </p>
       <details>
         <summary>{t("Effective harnesses and models")}</summary>
         <Json value={{ groupA, groupB }} />
@@ -118,7 +175,9 @@ function Preview({ report }: { report: Report }) {
             </span>
           </div>
           {!g.seats.length ? (
-            <p>{l("Opening protected until this seed finishes.", "该种子有尚未结束的对局，座位信息暂时隐藏。")}</p>
+            <p>
+              {l("Opening protected until this seed finishes.", "该种子有尚未结束的对局，座位信息暂时隐藏。")}
+            </p>
           ) : (
             <div className="tableLayout">
               <svg viewBox="0 0 220 220" role="img" aria-label={t("Seat") + " " + g.gameId}>
@@ -164,8 +223,8 @@ function Preview({ report }: { report: Report }) {
                         <td>{label(s.role)}</td>
                         <td title={s.personaId}>{s.name}</td>
                         <td>{s.groupId}</td>
-                        <td>{s.harnessPresetId}</td>
-                        <td>{s.modelPresetId}</td>
+                        <td>{name((s.groupId === "B" ? groupB : groupA)!.harness)}</td>
+                        <td>{name((s.groupId === "B" ? groupB : groupA)!.model)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -204,19 +263,29 @@ function Differences({ report }: { report: Report }) {
             <tbody>
               {changes.map((d) => (
                 <tr key={d.path}>
+                  <td>{differenceLabel(d.path)}</td>
+                  <td>{differenceValue(d.path, d.a)}</td>
+                  <td>{differenceValue(d.path, d.b)}</td>
                   <td>
-                    <code>{d.path}</code>
-                  </td>
-                  <td>{String(d.a)}</td>
-                  <td>{String(d.b)}</td>
-                  <td>
-                    <span className={"badge " + (d.kind === "expected" ? "ok" : "warn")}>{label(d.kind)}</span>
+                    <span className={"badge " + (d.kind === "expected" ? "ok" : "warn")}>
+                      {label(d.kind)}
+                    </span>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+      {!!changes.length && (
+        <details>
+          <summary>{l("Field paths", "字段路径")}</summary>
+          {changes.map((d) => (
+            <p key={d.path}>
+              {differenceLabel(d.path)} · <code>{d.path}</code>
+            </p>
+          ))}
+        </details>
       )}
       {!!meta.length && (
         <details>
@@ -249,7 +318,11 @@ export function Setup({
   keep: (e: Experiment) => void;
 }) {
   const { experiments, models, harnesses, scenarios, evaluations } = data.catalog;
-  const [draft, setDraft] = useState(resumed ?? initial);
+  const [draft, setDraft] = useState(() => {
+    const current = resumed ?? initial;
+    // An older tab may have a user-entered ID on a never-saved draft.
+    return !initial.id && current.id ? { ...current, id: "" } : current;
+  });
   const [original, setOriginal] = useState(initial);
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState("");
@@ -259,11 +332,15 @@ export function Setup({
   const pending = useRef<number | undefined>(undefined);
   const [paths, setPaths] = useState(draft.expectedDifferences?.join(", ") ?? "");
   const output = useRef<HTMLElement>(null);
+  const runSettings = useRef<HTMLElement>(null);
   const [as, setAs] = useState<Experiment>();
   const modal = useRef<HTMLDialogElement>(null);
   const [saveError, setSaveError] = useState("");
   const mode = draft.experimentMode;
   const scenario = scenarios.find((s) => s.id === draft.scenarioPresetId);
+  const [drawer, setDrawer] = useState<{ request: EditRequest; apply: (id: string) => void }>();
+  const create: Create = (request, apply) => setDrawer({ request, apply });
+  const dirty = JSON.stringify(original) !== JSON.stringify(draft);
   const editing = Object.hasOwn(data.modified, original.id);
   const builtin = !!original.id && !editing;
   function replace(next: Experiment) {
@@ -272,6 +349,7 @@ export function Setup({
     keep(next);
     setError("");
     setReport(undefined);
+    setSaveError("");
     if (tab === "Plan Preview") setTab("Config Diff");
   }
   function patch(changes: Partial<Experiment>) {
@@ -283,13 +361,19 @@ export function Setup({
     remember(e);
     replace(e);
   }
+  function switchTo(e: Experiment) {
+    if (!dirty || discardChanges()) load(e);
+  }
   function changeMode(next: Experiment["experimentMode"]) {
     const a = { ...draft.groupA };
     const b = { ...a };
     if (next === "model_vs_model") {
       const remote = models.filter((m) => m.providerProfileId !== "mock");
       a.modelPresetId = remote[0]?.id ?? null;
-      b.modelPresetId = remote[1]?.id ?? null;
+      b.modelPresetId =
+        remote.find(
+          (m) => m.providerProfileId !== remote[0]?.providerProfileId || m.model !== remote[0]?.model,
+        )?.id ?? null;
     } else {
       a.modelPresetId ??= "mock-v1";
       b.modelPresetId = a.modelPresetId;
@@ -314,10 +398,11 @@ export function Setup({
       const next = await api<Report>(preview ? "preview" : "resolve", "POST", draft);
       if (token !== seq.current) return;
       setReport(next);
+      if (!next.preview && tab === "Plan Preview") setTab("Config Diff");
       setError("");
       if (manual) {
         setTab(next.preview ? "Plan Preview" : "Config Diff");
-        output.current?.scrollIntoView({ block: "nearest" });
+        output.current?.scrollIntoView({ block: "start" });
       }
     } catch (e) {
       if (token === seq.current) {
@@ -341,61 +426,124 @@ export function Setup({
       modal.current?.close();
       notify(t("Experiment saved"));
     } catch (err) {
-      (modal.current?.open ? setSaveError : setError)(errorText(err));
+      setSaveError(errorText(err));
     } finally {
       setBusy(false);
     }
   }
   function saveAs() {
-    setAs(copy(draft));
+    const next = copy(draft);
+    if (draft.name !== original.name) next.name = draft.name;
+    setAs(next);
     setSaveError("");
     modal.current?.showModal();
   }
   const games = draft.seedCount * (draft.groupB ? 2 : 1);
+
+  const unexpected = report?.diff.filter((d) => d.kind === "unexpected").length ?? 0;
+  const invalid = !!error || !!report?.errors.length;
+  const missing = report && !invalid && draft.executionMode === "remote" && !report.credentialsReady;
+  const ready = report && !invalid && !missing;
+  const scale =
+    Number.isSafeInteger(games) && games > 0
+      ? games + " " + t("games") + (draft.groupB ? " · " + draft.seedCount + " " + t("pairs") : "")
+      : t("Invalid seeds");
+  const remoteModels = models.filter((m) => m.providerProfileId !== "mock");
+  const simulated =
+    draft.executionMode === "mock" &&
+    remoteModels.some((m) => m.id === draft.groupA.modelPresetId || m.id === draft.groupB?.modelPresetId);
+  const needModels =
+    mode === "model_vs_model" &&
+    new Set(remoteModels.map((m) => m.providerProfileId + "/" + m.model)).size < 2;
+  function reveal() {
+    setTab("Config Diff");
+    output.current?.focus({ preventScroll: true });
+    output.current?.scrollIntoView({ block: "start" });
+  }
   return (
     <>
+      {drawer && (
+        <PresetDrawer
+          request={drawer.request}
+          {...{ data, refresh, notify }}
+          useAfterSave
+          close={(saved) => {
+            if (saved) drawer.apply(saved.id);
+            setDrawer(undefined);
+          }}
+        />
+      )}
       <div className="heading setupHeading">
-        <h1>{t("Experiment Setup")}</h1>
+        <div>
+          <h1>{t("Experiment Setup")}</h1>
+          {dirty && <small>{l("Unsaved changes", "有未保存的修改")}</small>}
+        </div>
+        <div className="readiness" aria-live="polite">
+          <small>
+            {draft.executionMode === "mock"
+              ? l("Offline Mock", "离线 Mock")
+              : l("Remote · paid", "远程 · 付费")}{" "}
+            · {draft.seedCount || 0} {t("Seeds")} · {scale}
+          </small>
+          {invalid ? (
+            <button className="flag warn" onClick={reveal}>
+              {t("Check configuration")} ↓
+            </button>
+          ) : missing ? (
+            <a className="flag warn" href="#presets/models">
+              {l("Configure provider", "请配置供应商")} →
+            </a>
+          ) : !report ? (
+            <small>{t("Checking…")}</small>
+          ) : unexpected ? (
+            <button className="flag warn" onClick={reveal}>
+              {l(unexpected + " unexpected differences · Review", unexpected + " 项非预期差异 · 查看差异")} ↓
+            </button>
+          ) : simulated && report.warnings.length === 1 ? (
+            <span className="flag warn">{l("No model calls", "不会调用所选模型")}</span>
+          ) : report.warnings.length ? (
+            <button className="flag warn" onClick={reveal}>
+              {l("Review warnings", "查看提示")} ↓
+            </button>
+          ) : (
+            <span className="flag ok">{t("Valid configuration")}</span>
+          )}
+        </div>
         <div className="row">
-          <button onClick={() => load(copy(experiments[0]!, true))}>{t("+ New experiment")}</button>
-          <Launch intent={{ operation: "start", experiment: draft }} disabled={busy} />
+          <button disabled={busy} onClick={() => void inspect(true, true)}>
+            {t("Preview Plan")}
+          </button>
+          <Launch intent={{ operation: "start", experiment: draft }} disabled={busy || !ready} />
         </div>
       </div>
       <section className="panel grid setup">
-        <Select
-          label={t("Experiment preset")}
-          value={original.id}
-          onChange={(id) => load(experiments.find((e) => e.id === id) ?? copy(experiments[0]!, true))}
-        >
-          <option value="">{t("Custom experiment")}</option>
-          {experiments.map((e) => (
-            <option key={e.id} value={e.id}>
-              {name(e)} · v{e.version}
-            </option>
-          ))}
-        </Select>
-        {builtin && <small>{t("Built-in preset · Saving creates a user copy.")}</small>}
-        <div className="grid three">
-          <Text label={t("Name")} value={draft.name} onChange={(name) => patch({ name })} />
-          <Num label={t("Seed count")} value={draft.seedCount} onChange={(seedCount) => patch({ seedCount })} />
-          <Select
-            label={t("Execution mode")}
-            value={draft.executionMode}
-            onChange={(v) => patch({ executionMode: v as Experiment["executionMode"] })}
-          >
-            <option value="mock">Mock</option>
-            <option value="remote">Remote</option>
-          </Select>
+        <div className="bar">
+          <h2>{l("Basics", "基本信息")}</h2>
+          <button disabled={busy} onClick={() => switchTo(copy(experiments[0]!, true))}>
+            {t("+ New experiment")}
+          </button>
         </div>
-        {!original.id && (
-          <Text
-            label={t("Preset ID")}
-            placeholder={t("Optional for runs")}
-            value={draft.id}
-            onChange={(id) => patch({ id })}
-          />
-        )}
         <div className="grid three">
+          <div>
+            <Text
+              label={t("Name")}
+              value={builtin && draft.name === original.name ? name(original) : draft.name}
+              onChange={(name) => patch({ name })}
+            />
+            {!draft.name.trim() && <small className="fieldIssue">{t("Required")}</small>}
+          </div>
+          <Select
+            label={t("Experiment preset")}
+            value={original.id}
+            onChange={(id) => switchTo(experiments.find((e) => e.id === id) ?? copy(experiments[0]!, true))}
+          >
+            <option value="">{t("Custom experiment")}</option>
+            {experiments.map((e) => (
+              <option key={e.id} value={e.id}>
+                {presetName(e, experiments)} · v{e.version}
+              </option>
+            ))}
+          </Select>
           <Select label={t("Experiment mode")} value={mode} onChange={(v) => changeMode(v as typeof mode)}>
             {Object.entries(modeNames).map(([id, label]) => (
               <option key={id} value={id}>
@@ -403,6 +551,26 @@ export function Setup({
               </option>
             ))}
           </Select>
+        </div>
+        {builtin && <small>{t("Built-in preset · Saving creates a user copy.")}</small>}
+      </section>
+      <section className="panel grid setup">
+        <h2>{l("Environment", "实验环境")}</h2>
+        <div className="grid two">
+          <Picker
+            {...{ data, create }}
+            kind="scenarios"
+            title={t("Scenario")}
+            value={draft.scenarioPresetId}
+            update={(scenarioPresetId) => patch({ scenarioPresetId })}
+          />
+          <Picker
+            {...{ data, create }}
+            kind="evaluations"
+            title={t("Evaluation")}
+            value={draft.evaluationPresetId}
+            update={(evaluationPresetId) => patch({ evaluationPresetId })}
+          />
           <Select
             label={t("Players")}
             value={scenario?.playerCount ?? ""}
@@ -425,8 +593,9 @@ export function Setup({
             value={scenario?.locale ?? ""}
             onChange={(v) =>
               patch({
-                scenarioPresetId: scenarios.find((s) => s.playerCount === scenario?.playerCount && s.locale === v)!
-                  .id,
+                scenarioPresetId: scenarios.find(
+                  (s) => s.playerCount === scenario?.playerCount && s.locale === v,
+                )!.id,
               })
             }
           >
@@ -441,81 +610,79 @@ export function Setup({
             ))}
           </Select>
         </div>
-        <div className="grid two">
-          <Select
-            label={t("Scenario")}
-            value={draft.scenarioPresetId}
-            onChange={(scenarioPresetId) => patch({ scenarioPresetId })}
-          >
-            {scenarios.map((s) => (
-              <option key={s.id} value={s.id}>
-                {name(s)}
-              </option>
-            ))}
-          </Select>
-          <Select
-            label={t("Evaluation")}
-            value={draft.evaluationPresetId}
-            onChange={(evaluationPresetId) => patch({ evaluationPresetId })}
-          >
-            {evaluations.map((e) => (
-              <option key={e.id} value={e.id}>
-                {name(e)}
-              </option>
-            ))}
-          </Select>
-        </div>
-        {mode === "harness_vs_harness" && (
-          <Select
-            label={t("Shared model")}
-            value={draft.groupA.modelPresetId ?? ""}
-            onChange={(modelPresetId) => shared({ modelPresetId })}
-          >
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {name(m)} · {m.model}
-              </option>
-            ))}
-          </Select>
-        )}
-        {mode === "model_vs_model" && (
-          <>
-            <Select
-              label={t("Shared harness")}
-              value={draft.groupA.harnessPresetId}
-              onChange={(harnessPresetId) => shared({ harnessPresetId })}
-            >
-              {harnesses.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {name(h)}
-                </option>
-              ))}
-            </Select>
-            <small>
-              {t("Add two distinct model IDs in Models & Providers. No API key is needed for preview.")}
-            </small>
-          </>
+        {scenario && (
+          <div className="context">
+            <span>
+              {scenario.roles.map(label).join(" · ")}　{t("Rejection limit")} {scenario.maxRejects} ·{" "}
+              {t("Force pass on last attempt")} {scenario.forcePassOnLastAttempt ? t("Yes") : t("No")}
+            </span>
+            <span>
+              {Object.entries(evaluations.find((e) => e.id === draft.evaluationPresetId)?.modules ?? {})
+                .filter(([, on]) => on)
+                .map(([key]) =>
+                  key === "gamePerformance"
+                    ? t("Game Performance")
+                    : key === "reliability"
+                      ? t("Reliability")
+                      : t("Efficiency"),
+                )
+                .join(" · ") || t("All modules off")}
+            </span>
+          </div>
         )}
       </section>
-      {scenario && (
-        <div className="context">
-          <span>
-            {scenario.roles.map(label).join(" · ")}　{t("Rejection limit")} {scenario.maxRejects} ·{" "}
-            {t("Force pass on last attempt")} {scenario.forcePassOnLastAttempt ? t("Yes") : t("No")}
-          </span>
-          <span>
-            {Object.entries(evaluations.find((e) => e.id === draft.evaluationPresetId)?.modules ?? {})
-              .filter(([, on]) => on)
-              .map(([key]) =>
-                key === "gamePerformance"
-                  ? t("Game Performance")
-                  : key === "reliability"
-                    ? t("Reliability")
-                    : t("Efficiency"),
-              )
-              .join(" · ") || t("All modules off")}
-          </span>
-          <a href="#presets">{l("Edit rules and modules", "编辑规则和评价模块")}</a>
+      <div className="comparisonHead">
+        <h2>{mode === "self_play" ? l("Player setup", "玩家设置") : l("Comparison", "对照设置")}</h2>
+        {mode === "harness_vs_harness" && (
+          <Picker
+            {...{ data, create }}
+            kind="models"
+            title={t("Shared model")}
+            value={draft.groupA.modelPresetId}
+            update={(modelPresetId) => shared({ modelPresetId })}
+          />
+        )}
+        {mode === "model_vs_model" && (
+          <Picker
+            {...{ data, create }}
+            kind="harnesses"
+            title={t("Shared harness")}
+            value={draft.groupA.harnessPresetId}
+            update={(harnessPresetId) => shared({ harnessPresetId })}
+          />
+        )}
+      </div>
+      {simulated && (
+        <div className="mockNotice">
+          <span>{t("Mock simulates decisions offline. Selected models will not be called.")}</span>
+          <button
+            onClick={() => {
+              runSettings.current?.scrollIntoView({ block: "start" });
+              runSettings.current?.querySelector("select")?.focus({ preventScroll: true });
+            }}
+          >
+            {l("Change execution mode", "更改执行方式")} ↓
+          </button>
+        </div>
+      )}
+      {needModels && (
+        <div className="bar panel">
+          <p>
+            {l(
+              "Add two different provider model IDs. Preview needs no API key.",
+              "请添加两个不同的供应商模型 ID，预览无需密钥。",
+            )}
+          </p>
+          <button
+            onClick={() =>
+              create({ kind: "models" }, (modelPresetId) => {
+                if (!draft.groupA.modelPresetId) patch({ groupA: { ...draft.groupA, modelPresetId } });
+                else patch({ groupB: { ...draft.groupB!, modelPresetId } });
+              })
+            }
+          >
+            + {t("New")} {t("model")}
+          </button>
         </div>
       )}
       <div className={draft.groupB ? "columns" : ""}>
@@ -525,6 +692,7 @@ export function Setup({
           value={draft.groupA}
           update={(g) => patch({ groupA: { ...draft.groupA, ...g } })}
           data={data}
+          create={create}
         />
         {draft.groupB && (
           <GroupPanel
@@ -533,29 +701,84 @@ export function Setup({
             value={draft.groupB}
             update={(g) => patch({ groupB: { ...draft.groupB!, ...g } })}
             data={data}
+            create={create}
           />
         )}
       </div>
-      <section className="panel grid plan">
+      <section className="panel" ref={output} tabIndex={-1}>
+        <div className="tabs">
+          {["Config Diff", "Resolved Config", ...(report?.preview ? ["Plan Preview"] : [])].map((t) => (
+            <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
+              {label(t)}
+            </button>
+          ))}
+        </div>
+        {error && <div role="alert">{error}</div>}
+        {!report && !error && <p>{t("Checking…")}</p>}
+        {report && (
+          <>
+            {report.errors.map((s, i) => (
+              <div role="alert" key={i}>
+                {message(s)}
+              </div>
+            ))}
+            {report.warnings
+              .filter((s) => s !== "Mock simulates decisions offline. Selected models will not be called.")
+              .map((s, i) => (
+                <p className="warning" key={i}>
+                  {message(s)}
+                </p>
+              ))}
+            {tab === "Config Diff" ? (
+              <Differences report={report} />
+            ) : tab === "Plan Preview" && report.preview ? (
+              <Preview report={report} />
+            ) : (
+              <Json value={report.snapshot} />
+            )}
+          </>
+        )}
+      </section>
+
+      <section className="panel grid plan" ref={runSettings}>
         <div className="bar">
           <h2>{t("Run settings")}</h2>
-          <span className="badge">
-            {Number.isSafeInteger(games) && games > 0
-              ? games + " " + t("games") + " · " + (draft.groupB ? draft.seedCount : 0) + " " + t("pairs")
-              : t("Invalid seeds")}
-          </span>
+          <span className="badge">{scale}</span>
+        </div>
+        <div className="grid two">
+          <Select
+            label={t("Execution mode")}
+            value={draft.executionMode}
+            onChange={(v) => patch({ executionMode: v as Experiment["executionMode"] })}
+          >
+            <option value="mock">Mock</option>
+            <option value="remote">Remote</option>
+          </Select>
+          <div>
+            <Num
+              label={t("Seed count")}
+              value={draft.seedCount}
+              onChange={(seedCount) => patch({ seedCount })}
+            />
+            {(!Number.isInteger(draft.seedCount) || draft.seedCount < 1) && (
+              <small className="fieldIssue">{l("Enter a positive whole number.", "请输入正整数。")}</small>
+            )}
+          </div>
         </div>
         {draft.executionMode === "mock" ? (
           <p>{t("Offline simulation · Verify your workflow without measuring model ability.")}</p>
         ) : (
-          <p className="warning">{t("Remote requests can incur charges. Review the budget before starting.")}</p>
+          <p className="warning">
+            {t("Remote requests can incur charges. Review the budget before starting.")}
+          </p>
         )}
         <details open={draft.executionMode === "remote"}>
           <summary>
             {t("Advanced settings")} · {t("Game concurrency")} {draft.concurrency}
-            {draft.executionMode === "remote" && ` · ${t("Request concurrency")} ${draft.requestConcurrency ?? scenario?.playerCount ?? "—"}`}
-            {" · "}{draft.maxApiCalls}{" "}
-            {t("API calls max")}
+            {draft.executionMode === "remote" &&
+              ` · ${t("Request concurrency")} ${draft.requestConcurrency ?? scenario?.playerCount ?? "—"}`}
+            {" · "}
+            {draft.maxApiCalls} {t("API calls max")}
           </summary>
           <div className="grid three">
             <Num
@@ -586,9 +809,14 @@ export function Setup({
             />
           </div>
           {draft.executionMode === "remote" && (
-            <small>{t("Request concurrency")} · {t("Shared across all games. Leave empty to use the player count.")}</small>
+            <small>
+              {t("Request concurrency")} ·{" "}
+              {t("Shared across all games. Leave empty to use the player count.")}
+            </small>
           )}
-          {original.id && <Text label={t("Preset ID")} value={draft.id} disabled onChange={() => {}} />}
+        </details>
+        <details>
+          <summary>{l("Research question and hypothesis", "研究问题与假设")}</summary>
           <Text
             label={t("Description")}
             value={draft.description}
@@ -622,65 +850,40 @@ export function Setup({
           )}
         </details>
       </section>
-      <section className="panel" ref={output}>
-        <div className="tabs">
-          {["Config Diff", "Resolved Config", ...(report?.preview ? ["Plan Preview"] : [])].map((t) => (
-            <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
-              {label(t)}
-            </button>
-          ))}
-        </div>
-        {error && <div role="alert">{error}</div>}
-        {report && (
-          <>
-            {report.errors.map((s, i) => (
-              <div role="alert" key={i}>
-                {message(s)}
-              </div>
-            ))}
-            {report.warnings.map((s, i) => (
-              <p className="warning" key={i}>
-                {message(s)}
-              </p>
-            ))}
-            {tab === "Config Diff" ? (
-              <Differences report={report} />
-            ) : tab === "Plan Preview" && report.preview ? (
-              <Preview report={report} />
-            ) : (
-              <Json value={report.snapshot} />
-            )}
-          </>
-        )}
-      </section>
+
+      {saveError && !as && <div role="alert">{saveError}</div>}
       <div className="actions">
-        <span className={"badge " + (error || report?.errors.length ? "warn" : report ? "ok" : "")}>
-          {error || report?.errors.length
-            ? t("Check configuration")
-            : report
-              ? t("Valid configuration")
-              : t("Checking…")}
-        </span>
-        <button onClick={() => load(original)}>{t("Reset")}</button>
-        <button onClick={() => void inspect(true, true)}>{t("Preview Plan")}</button>
-        <button disabled={busy} onClick={() => load(copy(draft))}>
-          {t("Copy")}
-        </button>
-        <button disabled={busy} onClick={saveAs}>
-          {t("Save As")}
+        <button disabled={busy} onClick={() => switchTo(original)}>
+          {t("Reset")}
         </button>
         {!builtin && (
-          <button disabled={busy} onClick={() => (!draft.id ? saveAs() : void persist(draft, editing))}>
-            {t("Save Preset")}
+          <button disabled={busy} onClick={() => void persist(draft, editing)}>
+            {editing ? l("Save changes", "保存修改") : t("Save Preset")}
+          </button>
+        )}
+        {original.id && (
+          <button disabled={busy} onClick={saveAs}>
+            {t("Save As")}
           </button>
         )}
       </div>
-      <dialog ref={modal}>
+      <dialog
+        ref={modal}
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
+        onClose={() => {
+          setAs(undefined);
+          setSaveError("");
+        }}
+      >
         <h2>{t("Save as new experiment")}</h2>
-        {as && <Metadata item={as} editing={false} update={(v) => setAs({ ...as, ...v })} />}
+        {as && <Metadata item={as} update={(v) => setAs({ ...as, ...v })} />}
         {saveError && <div role="alert">{saveError}</div>}
         <div className="row end">
-          <button onClick={() => modal.current?.close()}>{t("Cancel")}</button>
+          <button disabled={busy} onClick={() => modal.current?.close()}>
+            {t("Cancel")}
+          </button>
           <button className="primary" disabled={busy} onClick={() => as && void persist(as, false)}>
             {t("Save copy")}
           </button>

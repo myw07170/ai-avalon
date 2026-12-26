@@ -12,7 +12,9 @@ function Offline() {
     </p>
   );
 }
-type Intent = { operation: "start"; experiment: Experiment } | { operation: "resume" | "rerun"; sourceId: string };
+type Intent =
+  | { operation: "start"; experiment: Experiment }
+  | { operation: "resume" | "rerun"; sourceId: string };
 export function Launch({
   intent,
   disabled,
@@ -105,6 +107,14 @@ export function Launch({
               )}
               <dt>{t("Model")}</dt>
               <dd>{remote ? models.join(" / ") : t("Offline Mock")}</dd>
+              <dt>{t("Scenario")}</dt>
+              <dd>
+                {name(s.scenario)} · v{s.scenario.version}
+              </dd>
+              <dt>{t("Evaluation")}</dt>
+              <dd>
+                {name(s.evaluation)} · v{s.evaluation.version}
+              </dd>
               <dt>{t("Players")}</dt>
               <dd>
                 {s.scenario.playerCount} · {s.scenario.locale}
@@ -133,8 +143,8 @@ export function Launch({
                   <dd>{summary.remainingGames}</dd>
                   <dt>{t("API budget")}</dt>
                   <dd>
-                    {summary.reserved} {t("used")} · {s.experiment.maxApiCalls - summary.reserved} {t("left")} ·{" "}
-                    {summary.uncertain} {t("uncertain")}
+                    {summary.reserved} {t("used")} · {s.experiment.maxApiCalls - summary.reserved} {t("left")}{" "}
+                    · {summary.uncertain} {t("uncertain")}
                   </dd>
                 </>
               )}
@@ -169,7 +179,11 @@ export function Launch({
             {t("Cancel")}
           </button>
           {summary && (
-            <button className="primary" disabled={busy || (remote && !accept)} onClick={() => confirm(summary)}>
+            <button
+              className="primary"
+              disabled={busy || (remote && !accept)}
+              onClick={() => confirm(summary)}
+            >
               {caption}
             </button>
           )}

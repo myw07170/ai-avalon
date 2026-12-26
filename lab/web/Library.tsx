@@ -1,6 +1,6 @@
-import { t, label, language, name, l } from "./i18n";
-import { useState } from "react";
-import type { Category, Harness, Model, Preset, Presets } from "../core/presets";
+import { t, label, language, l } from "./i18n";
+import { useEffect, useRef, useState } from "react";
+import type { Category, Harness, Model, Preset } from "../core/presets";
 import {
   api,
   Check,
@@ -10,7 +10,10 @@ import {
   kinds,
   labels,
   Metadata,
-  ModelDetails,
+  presetName,
+  discardChanges,
+  modeNames,
+  thinkingSummary,
   Num,
   save,
   Select,
@@ -119,6 +122,7 @@ function HarnessEditor({ h, change }: { h: Harness; change: (h: Harness) => void
 function Editor({ item, data, change }: { item: Preset; data: Data; change: (p: Preset) => void }) {
   if ("memory" in item) return <HarnessEditor h={item} change={change} />;
   if ("model" in item) {
+    if (item.providerProfileId === "mock") return <p>{t("Offline simulation · No API calls")}</p>;
     function patch(p: Partial<Model>) {
       change({ ...(item as Model), ...p });
     }
@@ -131,7 +135,7 @@ function Editor({ item, data, change }: { item: Preset; data: Data; change: (p: 
         >
           <option value="qwen-plan">Qwen Plan</option>
         </Select>
-        <Text label={t("Model ID")} value={item.model} onChange={(model) => patch({ model })} />
+        <Text label={t("Provider model ID")} value={item.model} onChange={(model) => patch({ model })} />
         <Num
           label={t("Temperature")}
           value={item.temperature}
@@ -146,23 +150,31 @@ function Editor({ item, data, change }: { item: Preset; data: Data; change: (p: 
           optional
           onChange={(v) => patch({ maxTokens: Number.isNaN(v) ? null : v })}
         />
-        <Num label={t("Timeout (ms)")} value={item.timeoutMs} onChange={(timeoutMs) => patch({ timeoutMs })} />
+        <Num
+          label={t("Timeout (ms)")}
+          value={item.timeoutMs}
+          onChange={(timeoutMs) => patch({ timeoutMs })}
+        />
         <Num
           label={t("Max retries")}
           value={item.maxRetries}
           min={0}
           onChange={(maxRetries) => patch({ maxRetries })}
         />
-        <small className="wide">{t("Leave temperature or token limit empty to use provider defaults.")}</small>
+        <small className="wide">
+          {t("Leave temperature or token limit empty to use provider defaults.")}
+        </small>
         {item.providerProfileId === "qwen-plan" && (
           <>
             <Check
               label={t("Deep thinking")}
               value={item.enableThinking ?? false}
-              onChange={(enableThinking) => patch({
-                enableThinking,
-                ...(enableThinking && item.thinkingBudget === undefined && { thinkingBudget: 1024 }),
-              })}
+              onChange={(enableThinking) =>
+                patch({
+                  enableThinking,
+                  ...(enableThinking && item.thinkingBudget === undefined && { thinkingBudget: 1024 }),
+                })
+              }
             />
             <Num
               label={t("Thinking budget (tokens)")}
@@ -172,7 +184,9 @@ function Editor({ item, data, change }: { item: Preset; data: Data; change: (p: 
               optional
               onChange={(v) => patch({ thinkingBudget: Number.isNaN(v) ? null : v })}
             />
-            <small className="wide">{t("Leave the thinking budget empty to use the provider default.")}</small>
+            <small className="wide">
+              {t("Leave the thinking budget empty to use the provider default.")}
+            </small>
           </>
         )}
       </div>
@@ -267,58 +281,294 @@ function download(p: Preset) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-export function LibraryPage({ data, refresh, open, notify, models }: Actions & { models?: boolean }) {
-  const [kind, setKind] = useState<Category>(models ? "models" : "harnesses");
+export type ComponentKind = Exclude<Category, "experiments">;
+export type EditRequest = { kind: ComponentKind; source?: Preset; editing?: boolean };
+
+function initialPreset({ kind, source, editing }: EditRequest, data: Data): Preset {
+  if (source && editing) return structuredClone(source);
+  const item = copy(source ?? data.catalog[kind][0]!, !source);
+  if (!source && "model" in item && item.providerProfileId === "mock") {
+    return {
+      ...item,
+      name: "",
+      description: "",
+      providerProfileId: "qwen-plan",
+      enableThinking: false,
+      model: "",
+      temperature: 0.8,
+      maxRetries: 2,
+    };
+  }
+  return item;
+}
+
+export function PresetDrawer({
+  request,
+  data,
+  refresh,
+  notify,
+  close,
+  useAfterSave = false,
+}: Pick<Actions, "data" | "refresh" | "notify"> & {
+  request: EditRequest;
+  close: (saved?: Preset) => void;
+  useAfterSave?: boolean;
+}) {
+  const { kind, editing, source } = request;
+  const [initial] = useState(() => initialPreset(request, data));
+  const [draft, change] = useState(initial);
+  const [error, fail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  useEffect(() => {
+    if (!dirty && !busy) return;
+    function guard(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    function leave(event: HashChangeEvent) {
+      if (busy || !discardChanges()) {
+        event.stopImmediatePropagation();
+        history.replaceState(null, "", event.oldURL);
+      }
+    }
+    window.addEventListener("hashchange", leave, true);
+    window.addEventListener("beforeunload", guard);
+    return () => {
+      window.removeEventListener("beforeunload", guard);
+      window.removeEventListener("hashchange", leave, true);
+    };
+  }, [dirty, busy]);
+  function cancel() {
+    if (!busy && (!dirty || discardChanges())) close();
+  }
+  async function persist() {
+    if (busy) return;
+    const missing = !draft.name.trim()
+      ? t("Name")
+      : "model" in draft && !draft.model.trim()
+        ? t("Provider model ID")
+        : "";
+    if (missing) {
+      fail(missing + " · " + t("Required"));
+      const field = [...dialog.current!.querySelectorAll("label.field")].find(
+        (el) => el.firstChild?.textContent === missing,
+      );
+      field?.querySelector("input")?.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      const saved = await save(kind, draft, !!editing);
+      await refresh();
+      close(saved);
+      notify(t("Preset saved"));
+    } catch (e) {
+      fail(errorText(e));
+      setBusy(false);
+    }
+  }
+  const title =
+    (editing ? t("Edit") : source ? l("Customize", "复制调整") : t("New")) + " " + label(singular[kind]);
+  return (
+    <dialog
+      ref={dialog}
+      className="drawer"
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        cancel();
+      }}
+    >
+      <h2>{title}</h2>
+      <fieldset className="grid" disabled={busy} onChange={() => fail("")}>
+        <Metadata item={draft} update={(v) => change({ ...draft, ...v })} />
+        <Editor item={draft} data={data} change={change} />
+      </fieldset>
+      <footer>
+        {error && <div role="alert">{error}</div>}
+        <div className="row end">
+          <button onClick={cancel} disabled={busy}>
+            {t("Cancel")}
+          </button>
+          <button className="primary" disabled={busy} onClick={persist}>
+            {busy ? t("Loading…") : useAfterSave ? l("Save and use", "保存并使用") : t("Save Preset")}
+          </button>
+        </div>
+      </footer>
+    </dialog>
+  );
+}
+
+function ProviderSummary({ data }: { data: Data }) {
+  return (
+    <details className="panel providerSummary">
+      <summary>
+        {t("Provider status")}
+        {data.providers.map((p) => (
+          <span key={p.id}>
+            {p.name} <Status provider={p} />
+          </span>
+        ))}
+      </summary>
+      {data.providers.map((p) => (
+        <div className="row" key={p.id}>
+          <strong>{p.name}</strong>
+          <span>
+            {data.catalog.models.filter((m) => m.providerProfileId === p.id).length} {t("models")}
+          </span>
+          <small>
+            {p.provider === "mock"
+              ? t("No credentials required")
+              : (p.keyConfigured ? t("Key configured") : t("Key missing")) +
+                " · " +
+                (p.addressConfigured ? t("Address configured") : t("Address missing or invalid"))}
+          </small>
+        </div>
+      ))}
+      <p>
+        {t("Remote connectivity has not been tested. Configure credentials locally and restart Lab.")}{" "}
+        {l(
+          "Use only lab/.env.local. Launch requires separate payment approval.",
+          "仅使用 lab/.env.local。启动时需独立授权付费。",
+        )}
+      </p>
+    </details>
+  );
+}
+
+function Summary({ item, data }: { item: Preset; data: Data }) {
+  const toggle = (v: boolean) => (v ? t("On") : t("Off"));
+  const ref = (kind: Category, id: string | null) => {
+    const items: Preset[] = data.catalog[kind];
+    const target = items.find((p) => p.id === id);
+    return target ? presetName(target, items) : id ? l("Missing preset", "预设不存在") : t("Select a model");
+  };
+  let rows: [string, string | number][];
+  if ("memory" in item)
+    rows = [
+      [t("History"), label(item.context.history.strategy)],
+      [t("Memory"), label(item.memory.strategy)],
+      [t("Reflection"), label(item.memory.reflection ?? "none")],
+      [t("Persona"), toggle(item.context.includePersona)],
+      [t("Perspective"), toggle(item.context.includePerspective)],
+    ];
+  else if ("model" in item)
+    rows = [
+      [
+        t("Provider profile"),
+        data.providers.find((p) => p.id === item.providerProfileId)?.name ?? item.providerProfileId,
+      ],
+      [t("Provider model ID"), item.model],
+      [
+        t("Temperature"),
+        item.temperature ?? (item.providerProfileId === "mock" ? "—" : t("Provider default")),
+      ],
+      [t("Max tokens"), item.maxTokens ?? (item.providerProfileId === "mock" ? "—" : t("Provider default"))],
+      [
+        t("Deep thinking"),
+        item.providerProfileId !== "mock" && item.enableThinking === undefined
+          ? t("Off")
+          : thinkingSummary(item),
+      ],
+      [t("Timeout (ms)"), item.timeoutMs],
+      [t("Max retries"), item.maxRetries],
+    ];
+  else if ("roles" in item)
+    rows = [
+      [t("Players"), item.playerCount],
+      [t("Language"), item.locale === "zh" ? t("Chinese") : t("English")],
+      [t("Role configuration"), item.roles.map(label).join(" · ")],
+      [t("Rejection limit"), item.maxRejects],
+      [t("Force pass on last attempt"), toggle(item.forcePassOnLastAttempt)],
+    ];
+  else if ("modules" in item) {
+    rows = [];
+    for (const [i, key] of (["gamePerformance", "reliability", "efficiency"] as const).entries()) {
+      if (item.modules[key])
+        rows.push([
+          [t("Game Performance"), t("Reliability"), t("Efficiency")][i]!,
+          data.metrics
+            .filter((m) => m[2] === key)
+            .map((m) => m[0] + " " + data.metricDefinitions.find((d) => d.id === m[0])!.name[language])
+            .join(" · "),
+        ]);
+    }
+    if (!rows.length) return <p>{t("All modules off")}</p>;
+  } else {
+    const group = (g: typeof item.groupA) =>
+      ref("harnesses", g.harnessPresetId) + " · " + ref("models", g.modelPresetId);
+    rows = [
+      [t("Experiment mode"), label(modeNames[item.experimentMode])],
+      [t("Scenario"), ref("scenarios", item.scenarioPresetId)],
+      [t("Evaluation"), ref("evaluations", item.evaluationPresetId)],
+      [t("Group A"), group(item.groupA)],
+    ];
+    if (item.groupB) rows.push([t("Group B"), group(item.groupB)]);
+    rows.push([
+      t("Run settings"),
+      (item.executionMode === "mock" ? "Mock" : "Remote") +
+        " · " +
+        item.seedCount +
+        " " +
+        t("Seeds") +
+        " · " +
+        item.seedCount * (item.groupB ? 2 : 1) +
+        " " +
+        t("games"),
+    ]);
+  }
+  return (
+    <dl className="facts">
+      {rows.map(([k, v]) => (
+        <div className="fact" key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function LibraryPage({ data, refresh, open, notify, kind }: Actions & { kind: Category }) {
   const items: Preset[] = data.catalog[kind];
   const [id, select] = useState("");
   const current = items.find((p) => p.id === id) ?? items[0]!;
   const owned = Object.hasOwn(data.modified, current.id);
-  const [draft, setDraft] = useState<Preset>();
-  const [editing, setEditing] = useState(false);
+  const [request, edit] = useState<EditRequest>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   function reset(id = "") {
     select(id);
-    setDraft(undefined);
     setError("");
   }
   function begin(type: "new" | "copy" | "edit") {
-    const blank = type === "new";
-    let item = type === "edit" ? structuredClone(current) : copy(blank ? items[0]! : current, blank);
-    if ("experimentMode" in item) return open(item);
-    if ("model" in item && item.providerProfileId === "mock") {
-      item = {
-        ...item,
-        name: "",
-        description: "",
-        providerProfileId: "qwen-plan",
-        enableThinking: false,
-        model: "",
-        temperature: 0.8,
-        maxRetries: 2,
-      };
+    if (kind === "experiments") {
+      const e = data.catalog.experiments.find((e) => e.id === current.id)!;
+      return open(
+        type === "edit" ? e : copy(type === "new" ? data.catalog.experiments[0]! : e, type === "new"),
+      );
     }
-    setEditing(type === "edit");
-    setError("");
-    setDraft(item);
+    edit({ kind, source: type === "new" ? undefined : current, editing: type === "edit" });
   }
-  async function persist(input: unknown, update: boolean, importing = false) {
-    setBusy(true);
+  async function copyId() {
     try {
-      const saved = importing
-        ? await api<Preset>("import/" + kind, "POST", input)
-        : await save(kind, input as Presets[typeof kind], update);
-      await refresh();
-      reset(saved.id);
-      notify(t("Preset saved"));
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
+      await navigator.clipboard.writeText(current.id);
+      notify(l("Preset ID copied", "已复制预设 ID"));
+    } catch {
+      setError(
+        l("Clipboard unavailable. Select and copy the ID manually.", "剪贴板不可用，请选中 ID 手动复制。"),
+      );
     }
   }
   async function remove() {
-    if (!confirm(t("Delete") + " " + current.name + "?")) return;
+    if (!confirm(t("Delete") + " " + presetName(current, items) + "?")) return;
     try {
       await api("presets/" + kind + "/" + current.id, "DELETE", { version: current.version });
       await refresh();
@@ -331,65 +581,46 @@ export function LibraryPage({ data, refresh, open, notify, models }: Actions & {
   async function importFile(file: File) {
     if (file.size > 65536) return setError(t("JSON files must be at most 64 KiB."));
     try {
-      await persist(JSON.parse(await file.text()), false, true);
-    } catch {
-      setError(t("Invalid JSON file."));
+      setBusy(true);
+      const saved = await api<Preset>("import/" + kind, "POST", JSON.parse(await file.text()));
+      await refresh();
+      reset(saved.id);
+      notify(t("Preset saved"));
+    } catch (e) {
+      setError(e instanceof SyntaxError ? t("Invalid JSON file.") : errorText(e));
+    } finally {
+      setBusy(false);
     }
   }
   return (
     <>
       <div className="heading">
-        <h1>{models ? t("Models & Providers") : t("Presets")}</h1>
+        <h1>{t("Presets")}</h1>
       </div>
-      {models ? (
-        <section className="panel">
-          <h2>{t("Provider status")}</h2>
-          {data.providers.map((p) => (
-            <div key={p.id} className="provider">
-              <strong>{p.name}</strong>
-              <Status provider={p} />
-              <span>
-                {data.catalog.models.filter((m) => m.providerProfileId === p.id).length} {t("models")}
-              </span>
-              <small>
-                {p.provider === "mock"
-                  ? t("No credentials required")
-                  : (p.keyConfigured ? t("Key configured") : t("Key missing")) +
-                    " · " +
-                    (p.addressConfigured ? t("Address configured") : t("Address missing or invalid"))}
-              </small>
-            </div>
-          ))}
-          <p>
-            {t("Remote connectivity has not been tested. Configure credentials locally and restart Lab.")}{" "}
-            {l(
-              "Use only lab/.env.local. Launch requires separate payment approval.",
-              "仅使用 lab/.env.local。启动时需独立授权付费。",
-            )}
-          </p>
-        </section>
-      ) : (
-        <div className="tabs">
-          {kinds.map((k) => (
-            <button
-              key={k}
-              aria-pressed={k === kind}
-              onClick={() => {
-                reset();
-                setKind(k);
-              }}
-            >
-              {label(labels[k])} · {data.catalog[k].length}
-            </button>
-          ))}
-        </div>
+      <div className="tabs presetTabs">
+        {kinds.map((k) => (
+          <button key={k} aria-pressed={k === kind} onClick={() => (location.hash = "presets/" + k)}>
+            {label(labels[k])} · {data.catalog[k].length}
+          </button>
+        ))}
+      </div>
+      {kind === "models" && <ProviderSummary data={data} />}
+      {request && (
+        <PresetDrawer
+          {...{ request, data, refresh, notify }}
+          close={(saved) => {
+            edit(undefined);
+            if (saved) reset(saved.id);
+          }}
+        />
       )}
       <div className="bar libraryHead">
-        <h2>{models ? t("Model management") : label(labels[kind])}</h2>
+        <h2>{label(labels[kind])}</h2>
         <div className="row">
           <label className="button">
             {t("Import JSON")}
             <input
+              disabled={busy}
               type="file"
               accept=".json,application/json"
               className="file"
@@ -411,12 +642,12 @@ export function LibraryPage({ data, refresh, open, notify, models }: Actions & {
             <button
               key={p.id}
               className="entry"
-              aria-pressed={p.id === current.id && !draft}
+              aria-pressed={p.id === current.id}
               onClick={() => reset(p.id)}
             >
               <span>
-                {name(p)}
-                <small>{"model" in p ? p.model : p.id}</small>
+                {presetName(p, items)}
+                {"model" in p && <small>{p.model}</small>}
               </span>
               <small>
                 {Object.hasOwn(data.modified, p.id) ? t("User") : t("Built-in")} · v{p.version}
@@ -426,56 +657,40 @@ export function LibraryPage({ data, refresh, open, notify, models }: Actions & {
         </section>
         <section className="panel grid">
           {error && <div role="alert">{error}</div>}
-          {draft ? (
-            <>
-              <h2>
-                {editing ? t("Edit") : t("New")} {label(singular[kind])}
-              </h2>
-              <Metadata item={draft} editing={editing} update={(v) => setDraft({ ...draft, ...v })} />
-              <Editor item={draft} data={data} change={setDraft} />
-              <div className="row end">
-                <button onClick={() => reset(current.id)}>{t("Cancel")}</button>
-                <button className="primary" disabled={busy} onClick={() => void persist(draft, editing)}>
-                  {t("Save Preset")}
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="bar">
-                <h2>{name(current)}</h2>
-                <span className="badge">
-                  {owned ? t("User") : t("Read-only")} · v{current.version}
-                </span>
-              </div>
+          <div className="bar">
+            <h2>{presetName(current, items)}</h2>
+            <span className="badge">
+              {owned ? t("User") : t("Read-only")} · v{current.version}
+            </span>
+          </div>
+          {current.description && (
+            <p>{owned ? l("Notes · ", "备注 · ") + current.description : label(current.description)}</p>
+          )}
+          <Summary item={current} data={data} />
+          <div className="row">
+            {"experimentMode" in current && (
+              <button className="primary" onClick={() => open(current)}>
+                {t("Open in Setup")}
+              </button>
+            )}
+            {owned && kind !== "experiments" && <button onClick={() => begin("edit")}>{t("Edit")}</button>}
+            <button onClick={() => begin("copy")}>{t("Copy")}</button>
+            <button onClick={() => download(current)}>{t("Export JSON")}</button>
+          </div>
+          <details key={current.id}>
+            <summary>{l("Technical details", "技术详情")}</summary>
+            <div className="row idLine">
               <code>{current.id}</code>
-              <p>{owned ? current.description : label(current.description)}</p>
-              {"model" in current && <ModelDetails model={current} />}
-              {"modules" in current && (
-                <p>
-                  {data.metrics
-                    .filter((m) => current.modules[m[2]])
-                    .map((m) => m[0] + " " + data.metricDefinitions.find((d) => d.id === m[0])!.name[language])
-                    .join(" · ") || t("All modules off")}
-                </p>
-              )}
-              <div className="row">
-                {"experimentMode" in current && (
-                  <button className="primary" onClick={() => open(current)}>
-                    {t("Open in Setup")}
-                  </button>
-                )}
-                <button onClick={() => begin("copy")}>{t("Copy")}</button>
-                {owned && <button onClick={() => begin("edit")}>{t("Edit")}</button>}
-                <button onClick={() => download(current)}>{t("Export JSON")}</button>
-                {owned && (
-                  <button className="danger" onClick={remove}>
-                    {t("Delete")}
-                  </button>
-                )}
-              </div>
-              <Json value={current} />
-            </>
+              <button onClick={copyId}>{l("Copy ID", "复制 ID")}</button>
+            </div>
+            <Json value={current} />
+          </details>
+          {owned && (
+            <div className="row end removal">
+              <button className="danger" onClick={remove}>
+                {t("Delete")}
+              </button>
+            </div>
           )}
         </section>
       </div>

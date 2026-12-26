@@ -5,9 +5,19 @@ import { Setup } from "./Setup";
 import { RunList, RunPage } from "./Runs";
 import { Compare } from "./Research";
 import { Usage, UsageSummary } from "./Usage";
-import { api, copy, errorText, modeNames, type Data, type Actions } from "./shared";
+import {
+  api,
+  copy,
+  discardChanges,
+  presetName,
+  kinds,
+  errorText,
+  modeNames,
+  type Data,
+  type Actions,
+} from "./shared";
 import type { Experiment } from "../core/presets";
-import { t, label, l, language, setLanguage, name } from "./i18n";
+import { t, label, l, language, setLanguage } from "./i18n";
 import "./style.css";
 import "./workspace.css";
 
@@ -18,10 +28,6 @@ const pages = {
   compare: ["Compare", "M4 4h5v16H4zM15 4h5v16h-5zM12 2v20"],
   usage: ["Usage", "M3 20V4m0 16h18M7 16v-4m5 4V6m5 10V9"],
   presets: ["Presets", "M4 4h16v5H4zM4 13h16v7H4zM8 16h3"],
-  "models-providers": [
-    "Models & Providers",
-    "M5 5h14v14H5zM9 9h6v6H9zM2 9h3m-3 6h3m14-6h3m-3 6h3M9 2v3m6-3v3M9 19v3m6-3v3",
-  ],
 } as const;
 function Dashboard({ data, open }: Actions) {
   const list = data.catalog.experiments;
@@ -47,12 +53,13 @@ function Dashboard({ data, open }: Actions) {
           {list
             .filter((e) => !Object.hasOwn(data.modified, e.id))
             .sort(
-              (a, b) => Number(b.id === "reflection-comparison-v1") - Number(a.id === "reflection-comparison-v1"),
+              (a, b) =>
+                Number(b.id === "reflection-comparison-v1") - Number(a.id === "reflection-comparison-v1"),
             )
             .map((e) => (
               <button className="entry" key={e.id} onClick={() => open(e)}>
                 <span>
-                  {name(e)}
+                  {presetName(e, list)}
                   <small>
                     {label(modeNames[e.experimentMode])} ·{" "}
                     {e.groupA.modelPresetId ? e.seedCount + " " + t("Seeds") : t("Select models")}
@@ -85,7 +92,7 @@ function Dashboard({ data, open }: Actions) {
             {recent.map((e) => (
               <button key={e.id} className="entry" onClick={() => open(e)}>
                 <span>
-                  {e.name}
+                  {presetName(e, list)}
                   <small>{new Date(data.modified[e.id]!).toLocaleString(language)}</small>
                 </span>
                 v{e.version}
@@ -114,7 +121,13 @@ function App() {
   const [notice, notify] = useState("");
   const [error, fail] = useState("");
   const [raw, id, tab, game] = hash.slice(1).split("?")[0]!.split("/");
-  const page = (raw && Object.hasOwn(pages, raw) ? raw : "dashboard") as keyof typeof pages;
+  const category = raw === "models-providers" ? "models" : (kinds.find((k) => k === id) ?? "harnesses");
+  useEffect(() => {
+    if (raw === "models-providers") location.replace("#presets/models");
+  }, [raw]);
+  const page = (
+    raw === "models-providers" ? "presets" : raw && Object.hasOwn(pages, raw) ? raw : "dashboard"
+  ) as keyof typeof pages;
   const run = page === "runs" && id;
   const title = game
     ? t("Game Inspector")
@@ -165,6 +178,7 @@ function App() {
     sessionStorage.setItem("lab.draft", JSON.stringify(draft ?? null));
   }, [initial, draft]);
   function open(e: Experiment) {
+    if (draft && JSON.stringify(initial) !== JSON.stringify(draft) && !discardChanges()) return;
     remember(structuredClone(e));
     keep(undefined);
     location.hash = "experiment-setup";
@@ -193,7 +207,11 @@ function App() {
             <div key={key}>
               {i === 0 || i === 3 || i === 5 ? (
                 <small>
-                  {[l("Workspace", "工作区"), "", "", l("Analysis", "研究分析"), "", l("Library", "配置库")][i]}
+                  {
+                    [l("Workspace", "工作区"), "", "", l("Analysis", "研究分析"), "", l("Library", "配置库")][
+                      i
+                    ]
+                  }
                 </small>
               ) : null}
               <button
@@ -268,12 +286,14 @@ function App() {
                 />
               )}
               {page === "runs" &&
-                (run ? <RunPage key={id} id={run} tab={tab ?? "monitor"} game={game} data={data} /> : <RunList />)}
+                (run ? (
+                  <RunPage key={id} id={run} tab={tab ?? "monitor"} game={game} data={data} />
+                ) : (
+                  <RunList />
+                ))}
               {page === "compare" && <Compare data={data} />}
               {page === "usage" && <Usage />}
-              {(page === "presets" || page === "models-providers") && (
-                <LibraryPage key={page} {...actions} models={page === "models-providers"} />
-              )}
+              {page === "presets" && <LibraryPage key={category} {...actions} kind={category} />}
             </>
           ) : (
             !error && t("Loading…")

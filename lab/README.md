@@ -1,6 +1,6 @@
 # AI Avalon Lab
 
-本地实验平台。支持 Self-play、Harness vs Harness 和 Model vs Model 的批量执行、监控、取消、中断续跑及基础结果。默认离线 Mock。打开网页、保存和预览都不会触发模型调用。
+本地实验平台。支持 Self-play、Harness vs Harness 和 Model vs Model 的批量执行、监控、暂停恢复、取消、中断续跑、逐决策观测及跨 Run 用量查询。默认离线 Mock。打开网页、保存和预览都不会触发模型调用。
 
 **首次运行**　打开 Dashboard → Reflection Comparison → Start Experiment。核对 10 个种子、20 局及 Mock 后确认。运行和历史结果见 Runs。详见[实验运行指南](../docs/lab/running-experiments.md)。
 
@@ -39,6 +39,14 @@ pnpm dev
 保留同一提交的上级 src 目录。Lab 有自己的 lockfile 和依赖目录。网页构建输出在 lab/dist，Node 服务构建输出在 lab/.cache/api。日常使用 pnpm lab:dev 同时启动两者，单独打开静态 HTML 无法使用管理 API。Smoke 由 Vitest 的 Node 环境直接运行，无需启动任一服务。
 
 可选浏览器回归复用仓库现有 Playwright，在已安装根依赖和匹配 Chromium 的环境执行 `pnpm.cmd --dir lab run test:browser`。使用本地 5187 和 5188 端口、独立临时目录和虚拟凭据，覆盖强制中断、预算恢复及真实 Mock 批量运行。若缺少浏览器，可从根目录执行 `pnpm.cmd exec playwright install chromium`。
+
+在已安装依赖的根目录运行 `pnpm.cmd --dir lab run test:stress`，使用 5189 端口和临时数据库，执行 100 种子、200 局 Mock，校验配对、分页、观测完整性和外键。浏览器及压力测试均不需要真实凭据。
+
+## 运行管理
+
+进入 Runs 的单次运行，点击 Pause 后停止开新局。等待 pausing 变为 paused 再关闭服务。在途游戏仍可能消耗请求。暂停后可执行其他实验。Resume 使用原配置和剩余预算，Remote 需要重新授权。Cancel Run 终止运行。Run Again 按原快照从头开始，另计一次运行。
+
+Runs → Experiment Usage 按实验列出运行次数、种子、局数和用量，点实验查看各次 Run，再点 Run 查看 Provider 和模型。日期仅作筛选。SQLite v1 在启动时自动迁移到 v2，建议首次升级前停服备份整个 `lab-data/runs/`。旧记录没有的新观测保持未知。原始记录的分页接口和统计口径见[数据契约](../docs/lab/data-model.md)。
 
 ## 本地配置
 

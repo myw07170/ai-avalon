@@ -7,19 +7,20 @@ import type { AiClient } from "@/lib/ai/decision";
 import type { AiDecisionKind, GameEvent, GameState, RngFn } from "@/lib/game";
 import { planGames } from "../core/plan";
 import type { Resolution } from "../core/resolve";
-import type { LabDecision, Status } from "../core/records";
+import type { TrackedDecision, AttemptStatus, AttemptResult } from "../core/records";
 import { ProviderQueue, remoteClient, type CallSink, type Connection } from "./remote";
 
 export type PlannedGame = ReturnType<typeof planGames> extends Generator<infer G> ? G : never;
-export interface Changes { decisions: LabDecision[]; events: GameEvent[]; offset: number }
+export interface Changes { result:AttemptResult; decisions: TrackedDecision[]; events: GameEvent[]; offset: number }
 export interface GameSink extends CallSink {
   begin(game: PlannedGame, attemptId: string): boolean;
   flush(attemptId: string, changes: Changes): void;
   end(game: PlannedGame, attemptId: string, state: GameState, targets: number[] | null,
-    status: Status, reason: string | null, changes: Changes): void;
+    status: AttemptStatus, reason: string | null, changes: Changes): void;
 }
 export interface RunControl {
   signal: AbortSignal;
+  pausing():boolean;
   stop(reason: string): void;
 }
 const utc = () => new Date().toISOString();
@@ -31,16 +32,18 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
   const local = new AbortController();
   const signal = AbortSignal.any([control.signal, local.signal]);
   setMaxListeners(0, signal);
-  const current = new Map<number, LabDecision>();
-  const changes = new Map<string, LabDecision>();
+  const current = new Map<number, TrackedDecision>();
+  const changes = new Map<string, TrackedDecision>();
   const pending = new Set<Promise<unknown>>();
   let state = game.state;
   let targets: number[] | null = null;
-  let cursor = 0, sequence = 0, batches = 0;
+  let cursor = 0, sequence = 0, batchIndex = -1;
   let submitting: DecisionRecord | undefined;
-  function track(d: LabDecision) { changes.set(d.decisionId, d); }
+  function track(d: TrackedDecision) { changes.set(d.decisionId, d); }
   function snapshot(): Changes {
-    return { decisions:Array.from(changes.values()), events:state.log.slice(cursor), offset:cursor };
+    return { decisions:Array.from(changes.values()), events:state.log.slice(cursor), offset:cursor,
+      result:{missionHistory:state.missionHistory, assassination:state.assassination, legalAssassinationTargets:targets,
+        winner:state.winner,winReason:state.winReason} };
   }
   function flush() {
     try { sink.flush(attempt, snapshot()); }
@@ -49,7 +52,17 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
     changes.clear();
   }
   function start(playerId: number, kind: AiDecisionKind, auto: boolean) {
-    const d: LabDecision = {
+    const previous = current.get(playerId);
+    if (previous) {
+      if (previous.batchIndex!==batchIndex || previous.kind!==kind || previous.auto!==auto)
+        throw new Error("Unexpected decision callback");
+      return previous;
+    }
+    const config = game.harnesses[playerId]?.experience;
+    const d: TrackedDecision = {
+      batchIndex, preparedAt:null, observation:{history:null,memory:null,experience:{
+        use:!!config?.use,learn:!!config?.learn,eligible:null,injected:null,used:null,invalid:null,chars:null,
+      }},
       decisionId: randomUUID(), gameAttemptId: attempt, gameId: game.preview.gameId, playerId, kind,
       missionIndex: state.missionIndex, proposalAttempt: kind === "ASSASSINATION" ? null :
         kind === "MISSION_CARD" ? state.proposalHistory.at(-1)?.attempt ?? null : state.rejectCount,
@@ -66,28 +79,32 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
     decide(req) {
       const id = req.view.selfId;
       const d = start(id, req.kind, false);
-      if (req.kind === "ASSASSINATION") targets = req.legalActions.flatMap(a => a.type === "ASSASSINATE" ? [a.targetId] : []);
+      if (req.kind === "ASSASSINATION") {
+        targets = req.legalActions.flatMap(a => a.type === "ASSASSINATE" ? [a.targetId] : []);
+        if (connection) flush();
+      }
       const model = game.modelFor(id);
       const started = performance.now();
       const task = connection ? queue.use(signal, () => {
         const client = remoteClient(model, rng, d, connection, signal, sink, control.stop, pending, queue);
         return client.decide({ ...req, maxRetries: model.maxRetries });
       }) : createMockAiClient(rng).decide({ ...req, maxRetries: 0 });
-      pending.add(task);
-      return task.then(answer => {
+      const tracked = task.then(answer => {
         d.fallback = answer.fallback;
         return answer;
       }, err => {
         d.errorCategory ??= signal.aborted ? "aborted" : "decision_failed";
         throw err;
       }).finally(() => {
-        pending.delete(task);
+        pending.delete(tracked);
         d.latencyMs = performance.now() - started;
         track(d);
       });
+      pending.add(tracked);
+      return tracked;
     },
   });
-  let status: Status = "completed";
+  let status: AttemptStatus = "completed";
   let reason: string | null = null;
   try {
     const final = await runGame({
@@ -96,14 +113,44 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
       harnessByPlayer: Object.fromEntries(game.harnesses.entries()),
       hooks: {
         async beforeBatch() {
-          if (connection || ++batches % 16 === 0) flush();
+          batchIndex++;
+          if (connection || (batchIndex+1) % 16 === 0) flush();
           await yieldTurn();
+        },
+        onHistoryTrace(t) {
+          const d=start(t.playerId,t.decisionKind,false);
+          const {historyStrategy,historyWindowSize,originalSpeechCount,fullSpeechCount,compressedSpeechCount,
+            droppedSpeechCount,originalHistoryChars,injectedHistoryChars,compressionRatio,budgetTruncated}=t;
+          d.observation.history={historyStrategy,historyWindowSize,originalSpeechCount,fullSpeechCount,compressedSpeechCount,
+            droppedSpeechCount,originalHistoryChars,injectedHistoryChars,compressionRatio,budgetTruncated};
+        },
+        onMemoryTrace(t) {
+          const d=current.get(t.playerId);
+          if (!d || d.batchIndex!==batchIndex || d.kind!==t.decisionKind || d.auto) return;
+          const {memoryStrategy,memoryWindowSize,availableMemoryEntries,injectedMemoryEntries,memoryContextChars,
+            memoryTruncated,memoryUpdateStatus,memoryUpdateValidationFailed,reflection:r}=t;
+          d.observation.memory={memoryStrategy,memoryWindowSize,availableMemoryEntries,injectedMemoryEntries,
+            memoryContextChars,memoryTruncated,memoryUpdateStatus,memoryUpdateValidationFailed,
+            reflection:r && {first:r.first,afterMission:r.afterMission,afterVote:r.afterVote,missions:r.missions,
+              proposals:r.proposals,changedPlayers:r.changedPlayers,predictionMade:r.predictionMade,
+              predictionStatus:r.predictionStatus,feedback:r.feedback}};
+          track(d);
+        },
+        onExperienceTrace(t) {
+          const d=current.get(t.playerId);
+          if (!d || d.batchIndex!==batchIndex || d.kind!==t.kind || !d.observation.experience) return;
+          Object.assign(d.observation.experience,{eligible:t.eligible.length,injected:t.injected.length,
+            used:t.used.length,invalid:t.invalid,chars:t.chars});
+          track(d);
         },
         onDecisionPrepared(record) {
           const d = record.auto ? start(record.playerId, record.kind, true) : current.get(record.playerId)!;
+          d.preparedAt ??= utc();
           Object.assign(d, { fallback: record.fallback, rescued: record.rescued,
             legalityChecked: !record.auto, latencyMs: record.latencyMs });
           track(d);
+          // Other seats in this batch can still be waiting on the provider when the process stops.
+          if (connection && current.size>1) flush();
         },
         onDecision(record) { submitting = record; },
         onState(next) {
@@ -138,6 +185,8 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
   } finally {
     // Promise.all in runGame can reject before other seats or response bodies settle.
     while (pending.size) await Promise.allSettled(Array.from(pending));
+    // Let takeTurn deliver late discard callbacks after a sibling rejected Promise.all.
+    if (current.size) await yieldTurn();
     for (const d of current.values()) {
       d.status = status === "completed" ? "failed" : status;
       d.finishedAt = utc();
@@ -155,7 +204,7 @@ export async function executeExperiment(resolution: Resolution, sink: GameSink, 
   const queue = new ProviderQueue(concurrency);
   async function worker() {
     try {
-      while (!control.signal.aborted) {
+      while (!control.signal.aborted && !control.pausing()) {
         const item = games.next();
         if (item.done) break;
         await play(item.value, sink, control, queue, connection);

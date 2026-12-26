@@ -10,7 +10,7 @@ import type { Connection } from "../runner/remote";
 import { providerContext } from "./providers";
 import { Database, now } from "./database";
 import { Reports } from "./results";
-import { Telemetry, settle } from "./telemetry";
+import { Telemetry, settle, OpeningMismatch } from "./telemetry";
 
 type Provider = ReturnType<typeof providerContext>;
 const request = z.discriminatedUnion("operation", [
@@ -30,7 +30,7 @@ function git(...args: string[]) {
 }
 // In the Node build this covers the bundled engine, corpus, harnesses and execution code.
 const build = createHash("sha256").update(readFileSync(new URL(import.meta.url))).digest("hex");
-type Active = { id:string; controller:AbortController; done:Promise<void>; elapsed:()=>number };
+type Active = { id:string; pausing:boolean; controller:AbortController; done:Promise<void>; elapsed:()=>number };
 
 export class Manager extends Reports {
   private active?: Active;
@@ -39,9 +39,12 @@ export class Manager extends Reports {
   constructor(root:string, private catalog:()=>Catalog, private provider:Provider, private transport?:Connection["transport"]) {
     super(new Database(root));
     for (const row of this.db.all<{runId:string;reason:string|null;elapsedMs:number}>(
-      "SELECT runId,reason,elapsedMs FROM runs WHERE status IN ('planned','running')")) {
-      const status = row.reason === "user_cancelled" ? "cancelled" : row.reason === "budget_exhausted" ? "failed" : "interrupted";
-      settle(this.db,row.runId,status,row.reason ?? "interrupted",row.elapsedMs);
+      "SELECT runId,reason,elapsedMs FROM runs WHERE status IN ('planned','running','pausing')")) {
+      const run = this.get(row.runId);
+      const complete = run.completed === run.gameCount;
+      const reason = complete ? null : row.reason ?? (run.completed+run.failed===run.gameCount ? "game_failed" : "interrupted");
+      const status = complete ? "completed" : reason==="user_cancelled" ? "cancelled" : reason==="interrupted" ? "interrupted" : "failed";
+      settle(this.db,row.runId,status,reason,row.elapsedMs,true);
     }
     for (const row of this.db.all<{runId:string}>("SELECT runId FROM runs WHERE runId NOT IN (SELECT runId FROM run_summaries)"))
       this.summarize(row.runId);
@@ -57,10 +60,11 @@ export class Manager extends Reports {
       this.provider.assertSafe(original.snapshot);
       resolution = resolveExperiment(historical(original.snapshot),original.snapshot.experiment,this.provider.statuses);
       if (input.operation === "resume") {
-        if (original.status !== "interrupted") throw new InvalidConfig("Only interrupted runs can resume.");
+        if (original.status !== "interrupted" && original.status !== "paused") throw new InvalidConfig("Only paused or interrupted runs can resume.");
         if (original.build !== build || JSON.stringify(resolution.snapshot) !== JSON.stringify(original.snapshot))
           throw new InvalidConfig("Execution code or opening settings changed. Use Run Again.");
-        ({reserved,uncertain} = this.resources(original.runId));
+        reserved = original.reserved;
+        uncertain = this.resources(original.runId).uncertain;
         skipped = original.completed + original.failed + original.cancelled;
       }
     }
@@ -73,7 +77,9 @@ export class Manager extends Reports {
       if (reserved >= e.maxApiCalls && skipped < resolution.gameCount) throw new InvalidConfig("No budget left. Create a new run.");
     }
     const {snapshot,warnings,gameCount,pairCount} = resolution;
-    const summary = {operation:input.operation,sourceId,snapshot,warnings,gameCount,pairCount,reserved,uncertain,
+    const resumeRevision=input.operation==="resume" ?
+      this.db.one<{id:number}>("SELECT max(id) id FROM run_events WHERE runId=?",input.sourceId)?.id : undefined;
+    const summary = {resumeRevision,operation:input.operation,sourceId,snapshot,warnings,gameCount,pairCount,reserved,uncertain,
       remainingGames:gameCount-skipped};
     return {summary,resolution};
   }
@@ -115,7 +121,7 @@ export class Manager extends Reports {
         this.db.write("INSERT OR IGNORE INTO experiments VALUES(?,?,?,?)",e.id,e.name,time,operation);
         this.db.write(`INSERT INTO runs(runId,experimentId,snapshot,gitCommit,dirty,build,schemaVersion,rng,sourceId,
           name,executionMode,experimentMode,models,gameCount,pairCount,concurrency,maxApiCalls,status,createdAt)
-          VALUES(?,?,?,?,?,?,1,'mulberry32/isolated-turn-v1',?,?,?,?,?,?,?,?,?,'planned',?)`,
+          VALUES(?,?,?,?,?,?,2,'mulberry32/isolated-turn-v1',?,?,?,?,?,?,?,?,?,'planned',?)`,
           id,e.id,JSON.stringify(snapshot),git("rev-parse","HEAD"),dirty === null ? null : Number(!!dirty),build,
           sourceId ?? null,e.name,e.executionMode,e.experimentMode,JSON.stringify(models),gameCount,pairCount,e.concurrency,e.maxApiCalls,time);
       } else {
@@ -123,12 +129,12 @@ export class Manager extends Reports {
         this.db.write("UPDATE runs SET status='planned',reason=NULL WHERE runId=?",id);
       }
       this.db.write("INSERT INTO submissions VALUES(?,?,?,?)",token,operation,sourceId ?? null,id);
-      this.db.event(id,operation === "resume" ? "Resume confirmed" : "Run confirmed");
+      this.db.event(id,operation === "resume" ? "Resume confirmed" : "Run confirmed","planned");
     });
     this.prepared.delete(token);
     const previousMs = this.get(id).elapsedMs;
     const start = performance.now();
-    const active: Active = { id, controller:new AbortController(),done:Promise.resolve(),
+    const active: Active = { id, pausing:false, controller:new AbortController(),done:Promise.resolve(),
       elapsed:()=> previousMs + Math.round(performance.now()-start) };
     this.active = active;
     active.done = this.run(active,resolution,connection).finally(() => { this.active = undefined; });
@@ -136,35 +142,71 @@ export class Manager extends Reports {
   }
   private stop(active:Active,reason:string) {
     if (active.controller.signal.aborted) return;
+    try {
+      this.db.write("UPDATE runs SET reason=?,elapsedMs=? WHERE runId=?",reason,active.elapsed(),active.id);
+    } catch { reason = "storage_error"; }
     active.controller.abort(reason);
-    this.db.write("UPDATE runs SET reason=? WHERE runId=?",reason,active.id);
   }
   private async run(active:Active,resolution:Resolution,connection?:Connection) {
     const {id,controller,elapsed} = active;
     const signal = controller.signal;
     const sink = new Telemetry(this.db,id,elapsed);
     try {
-      this.db.write("UPDATE runs SET status='running',startedAt=coalesce(startedAt,?) WHERE runId=?",now(),id);
-      await sink.prepare(resolution,signal);
-      if (!signal.aborted) await executeExperiment(resolution,sink,{signal,stop:reason=>this.stop(active,reason)},connection);
+      this.db.transaction(()=>{
+        const time = now();
+        this.db.write("UPDATE runs SET status='running',startedAt=coalesce(startedAt,?) WHERE runId=?",time,id);
+        this.db.write("INSERT INTO run_segments(runId,startedAt,baseMs) SELECT runId,?,elapsedMs FROM runs WHERE runId=?",time,id);
+        this.db.event(id,"Execution started","running");
+      });
+      const pausing = () => active.pausing;
+      await sink.prepare(resolution,signal,pausing);
+      if (!signal.aborted && !pausing())
+        await executeExperiment(resolution,sink,{signal,pausing,stop:reason=>this.stop(active,reason)},connection);
       const run = this.get(id);
+      if (active.pausing && !signal.aborted && run.completed+run.failed < run.gameCount) {
+        settle(this.db,id,"paused",null,elapsed());
+        this.summarize(id);
+        return;
+      }
       const reason = run.completed === run.gameCount ? null : signal.reason ?? "game_failed";
       const status = reason === "user_cancelled" ? "cancelled" : reason === "interrupted" ? "interrupted" : reason ? "failed" : "completed";
       settle(this.db,id,status,reason,elapsed());
       this.summarize(id);
-    } catch {
-      controller.abort("storage_error");
-      try { settle(this.db,id,"failed","storage_error",elapsed()); this.summarize(id); }
+    } catch (error) {
+      const reason = error instanceof OpeningMismatch ? "opening_mismatch" : "storage_error";
+      controller.abort(reason);
+      try { settle(this.db,id,"failed",reason,elapsed()); this.summarize(id); }
       catch { console.error("Lab storage unavailable. Check free space and restart to recover."); }
     }
   }
   override progress(id:string) {
-    const progress = super.progress(id);
-    if (this.active?.id === id) progress.elapsedMs = this.active.elapsed();
-    return progress;
+    return super.progress(id,this.active?.id===id ? this.active.elapsed() : undefined);
+  }
+  pause(id:string) {
+    const a = this.active;
+    if (a?.id===id && !a.pausing && !a.controller.signal.aborted) {
+      try {
+        this.db.transaction(()=>{
+          this.db.write("UPDATE runs SET status='pausing',elapsedMs=? WHERE runId=?",a.elapsed(),id);
+          this.db.event(id,"Waiting for active games","pausing");
+        });
+        a.pausing=true;
+      } catch (error) {
+        this.stop(a,"storage_error");
+        throw error;
+      }
+    }
+    return this.get(id);
   }
   cancel(id:string) {
     if (this.active?.id === id) this.stop(this.active,"user_cancelled");
+    else {
+      const run=this.get(id);
+      if (run.status==="paused") {
+        settle(this.db,id,"cancelled","user_cancelled",run.elapsedMs);
+        this.summarize(id);
+      }
+    }
     return this.get(id);
   }
   async idle() { await this.active?.done; }

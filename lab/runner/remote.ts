@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 import { createAiClient, type FetchFn } from "@/lib/ai/client";
 import type { RngFn } from "@/lib/game";
 import type { Model } from "../core/presets";
-import type { LabDecision, LlmCall } from "../core/records";
+import type { TrackedDecision, LlmCall } from "../core/records";
 
 export interface Connection {
   apiKey: string; baseUrl: string; transport?: FetchFn;
   assertSafe: (data: unknown) => void;
 }
 export interface CallSink {
-  reserve(decision: LabDecision, call: LlmCall): boolean;
+  reserve(decision: TrackedDecision, call: LlmCall): boolean;
   finish(call: LlmCall): void;
 }
 
@@ -57,7 +57,7 @@ function observeBody(call: LlmCall, body: unknown, connection: Connection) {
   }
 }
 
-export function remoteClient(model: Model, rng: RngFn, decision: LabDecision, connection: Connection,
+export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision, connection: Connection,
   signal: AbortSignal, sink: CallSink, stop: (reason: string) => void, pending: Set<Promise<unknown>>, queue:ProviderQueue) {
   async function send(url: string, init: RequestInit) {
     signal.throwIfAborted();
@@ -96,7 +96,8 @@ export function remoteClient(model: Model, rng: RngFn, decision: LabDecision, co
       call.errorCategory = !response.ok ? "http_" + response.status : parsed ? null : "invalid_response";
       return new Response(bytes.byteLength ? bytes : null, { status: response.status });
     } catch (err) {
-      call.status = signal.aborted ? "cancelled" : "failed";
+      call.status = signal.aborted ? signal.reason==="interrupted" ? "interrupted" : "cancelled" :
+        init.signal?.aborted ? "timeout" : "failed";
       call.errorCategory = signal.aborted ? "aborted" : init.signal?.aborted ? "timeout" : "network";
       throw err;
     } finally {

@@ -11,6 +11,7 @@ import type { FetchFn } from "@/lib/ai/client";
 import { resolveExperiment } from "../core/resolve";
 import { previewPlan } from "../core/plan";
 import type { Experiment } from "../core/presets";
+import * as orchestrator from "@/lib/ai/orchestrator";
 
 let root:string, manager:Manager;
 let catalog = structuredClone(builtins);
@@ -246,4 +247,259 @@ it("prevents a storage failure from dispatching a request",async () => {
   await manager.idle();
   expect(send).not.toHaveBeenCalled();
   expect(manager.progress(id).reason).toBe("storage_error");
+});
+
+async function waitActive(id:string,n:number) {
+  while (manager.get(id).status==="running" && manager.progress(id).running<n)
+    await new Promise(resolve=>setImmediate(resolve));
+  expect(manager.progress(id).running).toBe(n);
+}
+function resume(id:string,acceptCharges=false) {
+  const {token}=manager.prepare({operation:"resume",sourceId:id});
+  return manager.launch({token,acceptCharges},"resume",id);
+}
+
+it("drains concurrent games, releases ownership, reopens paused and resumes exactly once",async()=>{
+  const id=launch({...comparison(),seedCount:4});
+  await waitActive(id,2);
+  expect(manager.pause(id).status).toBe("pausing");
+  expect(manager.pause(id).status).toBe("pausing");
+  expect(()=>launch(mock())).toThrow("active");
+  await manager.idle();
+  const p=manager.progress(id);
+  expect(p).toMatchObject({status:"paused",prepared:8,running:0,completed:2,waiting:6,etaMs:null,completedPairs:1});
+  expect(manager.records(id,"attempts").items).toHaveLength(2);
+  launch(mock());
+  await manager.idle();
+  await manager.close();
+  manager=open();
+  expect(manager.progress(id)).toEqual(p);
+  const resumed=resume(id);
+  expect(resumed.runId).toBe(id);
+  await manager.idle();
+  expect(manager.progress(id)).toMatchObject({status:"completed",completed:8,completedPairs:4});
+  expect(manager.records(id,"attempts").items).toHaveLength(8);
+  const segments=manager.records(id,"segments").items;
+  expect(segments.map(s=>s.status)).toEqual(["paused","completed"]);
+  expect(segments[1]!.baseMs).toBe(p.elapsedMs);
+  expect(manager.get(id).elapsedMs).toBe(segments.reduce((sum,s)=>sum+s.elapsedMs!,0));
+  expect(manager.records(id,"events").items.map(e=>e.status).filter(Boolean))
+    .toEqual(["planned","running","pausing","paused","planned","running","completed"]);
+  expect(()=>resume(id)).toThrow("paused");
+},30000);
+
+it("pauses during plan preparation and can cancel without affecting another active run",async()=>{
+  const id=launch({...comparison(),seedCount:150});
+  manager.pause(id);
+  await manager.idle();
+  expect(manager.progress(id)).toMatchObject({status:"paused",prepared:100,waiting:300,completed:0});
+  const next=launch(mock());
+  expect(manager.cancel(id)).toMatchObject({status:"cancelled",cancelled:300});
+  expect(manager.cancel(id).cancelled).toBe(300);
+  expect(manager.pair(id,"pair-1000").reason).toBe("user_cancelled");
+  expect(manager.results(id).issues[0]?.reason).toBe("user_cancelled");
+  await waitActive(next,1);
+  manager.pause(next);
+  await manager.idle();
+  expect(manager.get(next).status).toBe("completed");
+});
+it("cancels while draining and never resumes cancelled games",async()=>{
+  const id=launch(comparison());
+  await waitActive(id,2);
+  manager.pause(id);
+  manager.cancel(id);
+  await manager.idle();
+  expect(manager.progress(id)).toMatchObject({status:"cancelled",cancelled:4,waiting:0});
+  expect(()=>resume(id)).toThrow();
+});
+it("captures ordered Mock decisions and safe per-seat traces through paged readers",async()=>{
+  const id=launch(comparison());
+  await manager.idle();
+  const games=Array.from(manager.batches(id,"games",{limit:1})).flat();
+  expect(games.map(g=>g.seed)).toEqual([1000,1000,1001,1001]);
+  const details=games.map(g=>manager.game(id,g.gameId));
+  expect(details[0]).toMatchObject({winReason:"REJECT_LIMIT",missionHistory:[]});
+  const game=details.find(g=>(g.missionHistory?.length ?? 0)>=3)!;
+  expect(game.players).toHaveLength(5);
+  expect(game.missionHistory?.length).toBeGreaterThan(0);
+  expect(manager.pair(id,game.pairId!)).toMatchObject({status:"completed",openingValid:true});
+  const q={gameId:game.gameId,limit:11};
+  const decisions=Array.from(manager.batches(id,"decisions",q)).flat();
+  expect(decisions.map(d=>d.commitIndex).sort((a,b)=>a!-b!)).toEqual(decisions.map((_,i)=>i));
+  const observations=Array.from(manager.batches(id,"telemetry",q)).flat();
+  expect(observations.length).toBe(decisions.length);
+  expect(observations.some(o=>o.memory?.reflection?.afterMission)).toBe(true);
+  expect(observations.some(o=>o.memory?.reflection===undefined && o.memory)).toBe(true);
+  for(const [i,o] of observations.entries()){
+    const d=decisions[i]!;
+    expect(o).toMatchObject({decisionId:d.decisionId,commitIndex:d.commitIndex,playerId:d.playerId,
+      experience:{use:false,learn:false,eligible:null}});
+    expect(d.preparedAt).toBeTruthy();
+    expect(d.batchIndex).not.toBeNull();
+    if(d.auto) expect(o).toMatchObject({history:null,memory:null});
+    else {
+      const h=o.history!;
+      expect(h.originalSpeechCount).toBe(h.droppedSpeechCount+h.fullSpeechCount+h.compressedSpeechCount);
+      expect(o.memory?.memoryUpdateStatus).not.toBe("pending");
+    }
+  }
+  expect(manager.records(id,"gameEvents",q).items[0]!.event.kind).toBe("GAME_STARTED");
+  expect(manager.records(id,"calls").items).toEqual([]);
+  expect(()=>manager.records(id,"decisions",{limit:251})).toThrow();
+  expect(manager.usage().rows[0]).toMatchObject({runs:1,seeds:2,completed:4,calls:0,total:null});
+});
+
+it("continues real retries during pause, requires new approval, and accounts across runs",async()=>{
+  const e={...remote(),seedCount:2,concurrency:1,maxApiCalls:2000};
+  let sends=0;
+  const transport:FetchFn=async()=>{
+    sends++;
+    await new Promise(resolve=>setImmediate(resolve));
+    if (sends===1) return new Response("{}",{status:503});
+    return Response.json({model:"reported",choices:[{message:{content:JSON.stringify({
+      team:[1],statement:"ok",content:"ok",approve:true,success:true,targetId:1,reasoning:"test-private-reason",
+      memoryUpdate:{currentStrategy:"test-private-memory"}
+    })}}],usage:{prompt_tokens:4,completion_tokens:6}});
+  };
+  await configure(transport);
+  const id=launch(e);
+  while(!sends && manager.get(id).status==="running") await new Promise(resolve=>setImmediate(resolve));
+  manager.pause(id);
+  await manager.idle();
+  const p=manager.progress(id);
+  expect(p).toMatchObject({status:"paused",completed:1,waiting:3,reserved:sends});
+  expect(p.retries).toBeGreaterThan(0);
+  const calls=Array.from(manager.batches(id,"calls",{limit:9})).flat();
+  expect(calls.length).toBe(sends);
+  expect(calls[0]).toMatchObject({status:"failed",usageComplete:false,errorCategory:"http_503"});
+  expect(calls[1]).toMatchObject({decisionId:calls[0]!.decisionId,attemptIndex:1,totalDerived:true,
+    usageComplete:true,budgetReserved:true,actualModel:"reported"});
+  expect(manager.records(id,"telemetry",{decisionId:calls[0]!.decisionId}).items).toHaveLength(1);
+  await manager.close();
+  manager=open(transport);
+  expect(()=>resume(id)).toThrow("charges");
+  expect(sends).toBe(p.reserved);
+  resume(id,true);
+  await manager.idle();
+  expect(manager.progress(id)).toMatchObject({status:"completed",completed:4,reserved:sends});
+  const {token}=manager.prepare({operation:"rerun",sourceId:id});
+  const second=manager.launch({token,acceptCharges:true},"rerun",id);
+  manager.cancel(second.runId);
+  await manager.idle();
+  expect(second.sourceId).toBe(id);
+  const stats=manager.usage().rows[0]!;
+  expect(stats).toMatchObject({runs:2,seeds:4,completed:4,gameAttempts:4,calls:sends,failures:1,
+    total:(sends-1)*10,totalKnown:sends-1});
+  expect(manager.usage({groupBy:"run"}).rows.length).toBe(2);
+  const models=manager.usage({groupBy:"model",runId:id}).rows;
+  expect(models).toHaveLength(2);
+  expect(models.reduce((sum,m)=>sum+m.reserved,0)).toBe(sends);
+  expect(manager.usage({from:"2100-01-01T00:00:00Z"}).rows).toEqual([]);
+  const bound=calls[10]!.startedAt!;
+  expect(manager.usage({to:bound}).rows[0]!.reserved).toBe(calls.filter(c=>c.startedAt!<bound).length);
+  await manager.close();
+  const bytes=readFileSync(join(root,"runs","lab.sqlite"));
+  for(const text of [secret,"test-private-memory","test-private-reason"]) expect(bytes.includes(text)).toBe(false);
+},60000);
+
+it("rejects exhausted resume, stale builds and changed historical snapshots",async()=>{
+  await configure(async()=>Response.json({choices:[{message:{content:"invalid"}}]}));
+  const id=launch(remote());
+  manager.pause(id);
+  await manager.idle();
+  manager.db.write("UPDATE runs SET reserved=maxApiCalls WHERE runId=?",id);
+  expect(()=>resume(id,true)).toThrow("No budget");
+  manager.db.write("UPDATE runs SET reserved=0,snapshot=json_set(snapshot,'$.groupA.provider.version',99) WHERE runId=?",id);
+  expect(()=>resume(id,true)).toThrow("code");
+  manager.db.write("UPDATE runs SET build='other',snapshot=json_set(snapshot,'$.groupA.provider.version',1) WHERE runId=?",id);
+  expect(()=>resume(id,true)).toThrow("code");
+  expect(manager.get(id).status).toBe("paused");
+});
+it("invalidates unconsumed resume confirmations after another pause",async()=>{
+  const id=launch(comparison());
+  manager.pause(id);
+  await manager.idle();
+  const {token}=manager.prepare({operation:"resume",sourceId:id});
+  resume(id);
+  manager.pause(id);
+  await manager.idle();
+  expect(()=>manager.launch({token,acceptCharges:false},"resume",id)).toThrow("changed");
+  expect(manager.get(id).status).toBe("paused");
+});
+it("keeps an explicitly failed game skipped after pause and distinguishes discarded turns",async()=>{
+  const e={...remote(),seedCount:2,concurrency:1};
+  let requests=0;
+  await configure(async()=>{
+    requests++;
+    if(requests===1) return new Response("{}",{status:401});
+    return Response.json({choices:[{message:{content:"invalid"}}]});
+  });
+  const id=launch(e);
+  await waitActive(id,1);
+  manager.pause(id);
+  await manager.idle();
+  expect(manager.progress(id)).toMatchObject({status:"paused",failed:1,waiting:3});
+  const first=manager.records(id,"decisions").items[0]!;
+  expect(first).toMatchObject({status:"failed",commitIndex:null,committedAction:null});
+  expect(manager.records(id,"telemetry").items[0]).toMatchObject({memory:{memoryUpdateStatus:"discarded"}});
+  resume(id,true);
+  await manager.idle();
+  expect(manager.records(id,"attempts",{gameId:first.gameId}).items).toHaveLength(1);
+  expect(manager.progress(id)).toMatchObject({status:"failed",failed:1,completed:3,completedPairs:1});
+},30000);
+
+it("keeps a prepared vote uncommitted when a concurrent sibling fails",async()=>{
+  const model=remote().groupA.modelPresetId;
+  const e:Experiment={...mock(),executionMode:"remote",concurrency:5,
+    groupA:{modelPresetId:model,harnessPresetId:"reflective-v1"}};
+  const seen:number[]=[];
+  await configure(async(_,init)=>{
+    const turn=manager.db.one<{kind:string;playerId:number}>(
+      "SELECT kind,playerId FROM decisions ORDER BY rowid DESC LIMIT 1")!;
+    if(turn.kind==="VOTE"){
+      seen.push(turn.playerId);
+      if(turn.playerId===0) {
+        await new Promise(resolve=>setImmediate(resolve));
+        return new Response("{}",{status:401});
+      }
+      if(turn.playerId!==1)
+        return new Promise<Response>((_,reject)=>init.signal!.addEventListener("abort",()=>reject(new Error(secret))));
+    }
+    return Response.json({choices:[{message:{content:JSON.stringify({
+      team:[1,2],statement:"ok",content:"ok",approve:true,reasoning:"private",memoryUpdate:{unexpected:123}
+    })}}]});
+  });
+  const id=launch(e);
+  await manager.idle();
+  expect(seen.sort()).toEqual([0,1,2,3,4]);
+  const votes=manager.records(id,"decisions").items.filter(d=>d.kind==="VOTE");
+  expect(votes).toHaveLength(5);
+  expect(new Set(votes.map(v=>v.batchIndex)).size).toBe(1);
+  expect(votes.every(d=>d.commitIndex===null && d.committedAction===null)).toBe(true);
+  const prepared=votes.find(v=>v.playerId===1)!;
+  expect(prepared.preparedAt).toBeTruthy();
+  const traces=manager.records(id,"telemetry",{decisionId:prepared.decisionId}).items;
+  expect(traces).toHaveLength(1);
+  expect(traces[0]).toMatchObject({playerId:1,commitIndex:null,
+    memory:{memoryUpdateStatus:"discarded",memoryUpdateValidationFailed:true}});
+  expect(manager.records(id,"gameEvents").items.some(r=>r.event.kind==="VOTE_RESOLVED")).toBe(false);
+});
+
+it("deduplicates repeated observability callbacks without adding any calls or changing commits",async()=>{
+  const original=orchestrator.runGame;
+  vi.spyOn(orchestrator,"runGame").mockImplementation(options=>{
+    const h=options.hooks!;
+    return original({...options,hooks:{...h,
+      onHistoryTrace(t){h.onHistoryTrace!(t);h.onHistoryTrace!(t);},
+      onMemoryTrace(t){h.onMemoryTrace!(t);h.onMemoryTrace!(t);},
+      onDecisionPrepared(t){h.onDecisionPrepared!(t);h.onDecisionPrepared!(t);},
+    }});
+  });
+  const id=launch(mock());
+  await manager.idle();
+  expect(manager.get(id).status).toBe("completed");
+  const r=manager.results(id);
+  expect(r.uncommitted).toBe(0);
+  expect(r.resources.calls).toBe(0);
+  expect(scalar("SELECT count(*) n FROM harness_observations")).toBe(r.decisions);
 });

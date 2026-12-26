@@ -127,7 +127,15 @@ try {
   await show("running");
   const runUrl = page.url();
   const runId = runUrl.split("/").at(-1);
-  await page.reload();
+  await click("Pause");
+  await show("paused");
+  await page.goto("about:blank");
+  await server.close();
+  server=await start(options);
+  await page.goto(runUrl);
+  await show("paused");
+  await click("Resume");
+  await dialog.getByRole("button",{name:"Resume"}).click();
   await page.getByRole("progressbar").waitFor();
   await page.waitForFunction(()=>document.querySelector("progress")?.value>0);
   await image("progress");
@@ -144,6 +152,17 @@ try {
   await show("cancelled");
   await show("Results");
   await click("Runs");
+  await show("Experiment Usage");
+  const usage=page.locator("section.usage");
+  await usage.getByRole("button",{name:/Reflection Comparison/}).waitFor();
+  await image("usage");
+  await usage.getByRole("button",{name:/Reflection Comparison/}).click();
+  await usage.getByRole("button",{name:new RegExp(runId.slice(0,8))}).click();
+  await show("No remote requests.");
+  await click("All experiments");
+  await field("From").fill("2100-01-01");
+  await show("No matching runs.");
+  await click("All dates");
   await page.locator('a[href="#runs/'+runId+'"]').click();
   await show("Results");
   await page.goto("about:blank");
@@ -154,6 +173,8 @@ try {
     assert.equal(count("SELECT count(*) n FROM games WHERE runId=? AND winner IS NOT NULL AND winReason IS NOT NULL"),20);
     assert.equal(count("SELECT count(*) n FROM pairs WHERE runId=? AND status='completed'"),10);
     assert.equal(count("SELECT count(*) n FROM players WHERE runId=?"),100);
+    assert.equal(count("SELECT count(*) n FROM game_attempts WHERE runId=?"),20);
+    assert.equal(count("SELECT count(*) n FROM run_segments WHERE runId=?"),2);
     assert.equal(count("SELECT count(*) n FROM game_events JOIN game_attempts USING(gameAttemptId) WHERE runId=? AND json_extract(event,'$.kind')='GAME_OVER'"),20);
     assert.equal(count("SELECT count(*) n FROM llm_calls WHERE runId=?"),0);
     const summary = JSON.parse(db.prepare("SELECT data FROM run_summaries WHERE runId=?").get(runId).data);
@@ -186,7 +207,7 @@ try {
   for (const f of readdirSync("dist/assets"))
     assert(!readFileSync(join("dist/assets", f), "utf8").includes(marker));
   assert.deepEqual(errors, []);
-  console.log("Browser checks passed · Chromium · CRUD / compare / preview / restart / isolation");
+  console.log("Browser checks passed · Chromium · CRUD / compare / pause / restart / resume / usage / isolation");
 } catch (error) {
   console.error(errors);
   throw error;

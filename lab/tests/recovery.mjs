@@ -45,6 +45,7 @@ if (process.send) {
     const sent = message();
     const {runId} = await request("runs",{token,acceptCharges:true},202);
     assert.equal(await sent,"request");
+    assert.equal((await request("runs/"+runId+"/pause",{},202)).status,"pausing");
     child.kill("SIGKILL");
     await exit;
     let calls = 0;
@@ -60,6 +61,19 @@ if (process.send) {
     assert.equal(progress.reserved,1);
     assert.equal(progress.uncertain,1);
     assert.equal(progress.calls,0);
+    const interrupted=(await request(path+"/attempts")).items[0];
+    assert.equal(interrupted.status,"interrupted");
+    assert.equal(interrupted.attemptIndex,0);
+    const unknown=(await request(path+"/calls")).items[0];
+    assert.equal(unknown.uncertain,true);
+    assert.equal(unknown.budgetReserved,true);
+    assert.equal(unknown.usageComplete,null);
+    const obs=(await request(path+"/telemetry?decisionId="+unknown.decisionId)).items;
+    assert.equal(obs.length,1);
+    assert(obs[0].history);
+    assert.equal(obs[0].memory,null);
+    assert.equal(obs[0].commitIndex,null);
+    assert.equal((await request(path+"/segments")).items[0].endedAt,null);
     assert.equal((await request("runs",{token,acceptCharges:true},202)).runId,runId);
     const resume = await request("runs/prepare",{operation:"resume",sourceId:runId});
     await request(path+"/resume",{token:resume.token,acceptCharges:false},400);
@@ -75,6 +89,14 @@ if (process.send) {
     assert.equal(result.reserved,2);
     assert.equal(result.uncertain,1);
     assert.equal(calls,1);
+    const attempts=(await request(path+"/attempts")).items;
+    assert.equal(attempts.length,2);
+    assert.equal(attempts[1].gameId,interrupted.gameId);
+    assert.equal(attempts[1].attemptIndex,1);
+    const usage=(await request("usage?runId="+runId)).rows[0];
+    assert.equal(usage.extraAttemptReservations,1);
+    assert.equal(usage.reserved,2);
+    assert.equal(usage.uncertain,1);
     console.log("Forced restart · uncertain reservation retained · explicit resume · budget enforced");
   } finally {
     if (child.exitCode===null && child.signalCode===null) child.kill("SIGKILL");

@@ -109,6 +109,8 @@ it("restricts origins, protects stored models and excludes secrets from API, exp
   }
   expect((await request("/catalog", undefined, origin, "")).status).toBe(403);
   expect((await request("/runs", undefined, origin, "")).status).toBe(403);
+  expect((await request("/usage",undefined,"https://other.invalid")).status).toBe(403);
+  expect((await request("/runs/abc/telemetry",undefined,origin,"")).status).toBe(403);
   expect((await request("/runs/prepare", {operation:"start",experiment:"self-play-v1"}, "https://other.invalid")).status).toBe(403);
   expect((await request("/presets/harnesses", preset, "https://other.invalid")).status).toBe(403);
   expect((await request("/presets/harnesses", { ...preset, description: marker })).status).toBe(400);

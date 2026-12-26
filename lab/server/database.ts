@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { checkDir } from "./store";
 import { InvalidConfig } from "../core/resolve";
 
-const schema = `
+export const schemaV1 = `
 CREATE TABLE experiments (experimentId TEXT PRIMARY KEY, name TEXT, createdAt TEXT, source TEXT);
 CREATE TABLE runs (
   runId TEXT PRIMARY KEY, experimentId TEXT REFERENCES experiments, snapshot TEXT NOT NULL,
@@ -57,6 +57,42 @@ CREATE INDEX events_run ON run_events(runId,id);
 CREATE TABLE run_summaries (runId TEXT PRIMARY KEY REFERENCES runs, data TEXT);
 PRAGMA user_version=1;`;
 
+const migrations = [schemaV1, `
+ALTER TABLE run_events ADD COLUMN status TEXT;
+ALTER TABLE run_events ADD COLUMN reason TEXT;
+CREATE TABLE run_segments (
+  segmentId INTEGER PRIMARY KEY, runId TEXT NOT NULL REFERENCES runs,
+  startedAt TEXT NOT NULL, baseMs INTEGER NOT NULL, endedAt TEXT, elapsedMs INTEGER, status TEXT, reason TEXT
+);
+CREATE UNIQUE INDEX segment_active ON run_segments(runId) WHERE status IS NULL;
+CREATE INDEX segments_run ON run_segments(runId,segmentId);
+ALTER TABLE pairs ADD COLUMN openingValid INTEGER;
+ALTER TABLE game_attempts ADD COLUMN attemptIndex INTEGER;
+ALTER TABLE game_attempts ADD COLUMN result TEXT;
+ALTER TABLE llm_calls ADD COLUMN usageComplete INTEGER;
+CREATE TABLE harness_observations (
+  decisionId TEXT PRIMARY KEY REFERENCES decisions, history TEXT, memory TEXT, experience TEXT
+);
+CREATE INDEX runs_status ON runs(status);
+CREATE INDEX runs_experiment ON runs(experimentId,createdAt);
+CREATE INDEX games_order ON games(runId,seed,gameId);
+CREATE INDEX pairs_status ON pairs(runId,status);
+CREATE UNIQUE INDEX attempts_order ON game_attempts(runId,gameId,attemptIndex);
+-- These keys are exact existing relationships. They allow a rowid range scan within one run.
+ALTER TABLE decisions ADD COLUMN ownerRunId TEXT REFERENCES runs;
+ALTER TABLE game_events ADD COLUMN ownerRunId TEXT REFERENCES runs;
+UPDATE decisions SET ownerRunId=(SELECT runId FROM game_attempts a WHERE a.gameAttemptId=decisions.gameAttemptId);
+UPDATE game_events SET ownerRunId=(SELECT runId FROM game_attempts a WHERE a.gameAttemptId=game_events.gameAttemptId);
+CREATE INDEX decisions_run ON decisions(ownerRunId);
+CREATE INDEX game_events_run ON game_events(ownerRunId);
+CREATE INDEX attempts_pages ON game_attempts(runId);
+CREATE INDEX games_pages ON games(runId);
+CREATE INDEX pairs_pages ON pairs(runId);
+CREATE INDEX decisions_status ON decisions(gameAttemptId,status);
+CREATE INDEX calls_time ON llm_calls(startedAt,runId);
+CREATE INDEX calls_group ON llm_calls(runId,providerProfileId,requestedModel,startedAt);
+`];
+
 export const now = () => new Date().toISOString();
 
 export class Database {
@@ -79,8 +115,11 @@ export class Database {
       this.db.exec("PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;");
       this.transaction(() => {
         const version = this.one<{ user_version: number }>("PRAGMA user_version")!.user_version;
-        if (!version) this.db.exec(schema);
-        else if (version !== 1) throw new InvalidConfig("Unsupported Lab database version.");
+        if (version < 0 || version > migrations.length) throw new InvalidConfig("Unsupported Lab database version.");
+        for (let i = version; i < migrations.length; i++) {
+          this.db.exec(migrations[i]!);
+          this.db.exec("PRAGMA user_version=" + (i+1));
+        }
       });
     } catch (error) {
       this.db.close();
@@ -107,8 +146,8 @@ export class Database {
       throw error;
     }
   }
-  event(runId: string, message: string) {
-    this.write("INSERT INTO run_events(runId,time,message) VALUES (?,?,?)", runId, now(), message);
+  event(runId: string, message: string, status: string | null = null, reason: string | null = null) {
+    this.write("INSERT INTO run_events(runId,time,message,status,reason) VALUES (?,?,?,?,?)", runId, now(), message, status, reason);
   }
   close() { this.db.close(); }
 }

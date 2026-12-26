@@ -4,7 +4,9 @@ import type { Proportion } from "../core/evaluation";
 import type { Confirmation, Details, Progress, Results, RunInfo } from "../core/runs";
 import { api, Check, errorText, Json, modeNames } from "./shared";
 
-const running = (run:RunInfo) => run.status === "running" || run.status === "planned";
+import { Usage } from "./Usage";
+
+const running = (run:RunInfo) => run.status === "running" || run.status === "planned" || run.status==="pausing";
 const date = (value:string) => new Date(value).toLocaleString();
 function duration(ms:number) {
   if (ms < 1000) return ms+" ms";
@@ -131,6 +133,7 @@ export function RunList({recent=false}:{recent?:boolean}) {
         <span>Page {page+1}</span><button disabled={!value?.more} onClick={()=>setPage(page+1)}>Next</button>
       </div>}
     </section>
+    {!recent && <Usage revision={rows?.map(r=>r.runId+r.status).join() ?? ""}/>}
   </>;
 }
 const rate = (p:Proportion) => p.value===null ? "N/A" : (p.value*100).toFixed(1)+"% ("+p.numerator+"/"+p.denominator+")";
@@ -181,22 +184,26 @@ export function RunPage({id}:{id:string}) {
 }
 function Monitor({id,reload}:{id:string;reload:()=>void}) {
   const base = "runs/"+id;
-  const {value:p,error} = usePolling<Progress>(base+"/progress",running);
+  const {value:p,error} = usePolling<Progress>(base+"/progress",v=>running(v) || v.status==="paused");
   const [run,setRun] = useState<Details>();
   const [result,setResult] = useState<Results>();
   const [failure,setFailure] = useState("");
-  const [cancelling,setCancelling] = useState(false);
+  const [pending,setPending] = useState<"cancel"|"pause">();
   const finished = p && !running(p);
   useEffect(()=>{
     api<Details>(base).then(setRun).catch(e=>setFailure(errorText(e)));
   },[base]);
   useEffect(()=>{
-    if (finished) api<Results>(base+"/results").then(setResult).catch(e=>setFailure(errorText(e)));
-  },[finished,base]);
-  async function cancel() {
-    setCancelling(true);
-    try { await api(base+"/cancel","POST",{}); }
-    catch (e) { setFailure(errorText(e)); setCancelling(false); }
+    let disposed=false;
+    setResult(undefined);
+    if (finished) api<Results>(base+"/results").then(v=>{if(!disposed)setResult(v);})
+      .catch(e=>{if(!disposed)setFailure(errorText(e));});
+    return ()=>{disposed=true;};
+  },[finished,base,p?.status]);
+  async function control(op:"pause"|"cancel") {
+    setPending(op);
+    try { await api(base+"/"+op,"POST",{}); reload(); }
+    catch (e) { setFailure(errorText(e)); setPending(undefined); }
   }
   return <>
     <a href="#runs">← Runs</a>
@@ -206,10 +213,12 @@ function Monitor({id,reload}:{id:string;reload:()=>void}) {
       <div className="heading runHeading"><div><h1>{p.name}</h1>
         <p>{modeNames[p.experimentMode]} · {p.models.join(" / ")} · {date(p.createdAt)}</p></div>
         <div className="row"><Badge run={p}/>
-          {!finished ? <button className="danger" disabled={cancelling} onClick={cancel}>{cancelling ? "Cancelling…" : "Cancel Run"}</button> : <>
-            {p.status === "interrupted" && <Launch intent={{operation:"resume",sourceId:id}} onStart={reload}/>}
-            <Launch intent={{operation:"rerun",sourceId:id}}/>
-          </>}
+          {p.status==="running" && !p.reason && <button disabled={!!pending} onClick={()=>control("pause")}>Pause</button>}
+          {(!finished || p.status==="paused") && <button className="danger" disabled={!!pending || !!p.reason}
+            onClick={()=>control("cancel")}>{pending==="cancel" || p.reason==="user_cancelled" ? "Cancelling…" : "Cancel Run"}</button>}
+          {(p.status==="paused" || p.status==="interrupted") &&
+            <Launch intent={{operation:"resume",sourceId:id}} disabled={!!pending} onStart={reload}/>}
+          {finished && <Launch intent={{operation:"rerun",sourceId:id}} disabled={!!pending}/>}
         </div>
       </div>
       <section className="panel">
@@ -217,7 +226,16 @@ function Monitor({id,reload}:{id:string;reload:()=>void}) {
         <progress aria-label="Games completed" value={p.completed} max={p.gameCount}/>
         <div className="bar"><span>{p.pairCount ? p.completedPairs+" / "+p.pairCount+" pairs · " : ""}{p.failed} failed · {p.cancelled} cancelled</span>
           <span>{p.calls} API calls · {p.reserved} / {p.maxApiCalls} budget · {p.uncertain} uncertain · {p.total ?? "N/A"} known tokens</span></div>
-        {!!p.active.length && <p>Running · {p.active.join(", ")}</p>}
+        <dl className="facts">
+          <dt>Plan</dt><dd>{p.prepared} prepared · {p.waiting} waiting · {p.running} in flight</dd>
+          {p.pairCount>0 && <><dt>Pairs</dt><dd>{p.completedPairs} complete · {p.incompletePairs} incomplete</dd></>}
+          <dt>Throughput</dt><dd>{p.gamesPerMinute===null ? "N/A" : p.gamesPerMinute.toFixed(1)+" games/min"} · ETA {p.etaMs===null ? "N/A" : duration(p.etaMs)}</dd>
+          <dt>Retries</dt><dd>{p.retries} · {p.maxApiCalls-p.reserved} requests left</dd>
+          {!!p.currentGames.length && <><dt>Running</dt><dd>{p.currentGames.map(g=>"Game "+g.gameNumber+" · seed "+g.seed).join(", ")}</dd></>}
+        </dl>
+        {p.status==="pausing" && <p role="status">Waiting for {p.running} active games. No new games will start.</p>}
+        {p.status==="paused" && <p>Paused. Execution time and requests are stopped. Resume continues this run with its remaining budget.</p>}
+        {p.sourceId && <p>Run again from <a href={"#runs/"+p.sourceId}>{p.sourceId}</a></p>}
         {p.reason && <p className="warning">{p.reason.replaceAll("_"," ")}</p>}
         {p.executionMode === "mock" && <Offline/>}
       </section>

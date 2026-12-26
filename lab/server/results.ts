@@ -1,8 +1,8 @@
-import { outcomes, type Details, type Outcome, type Progress, type Resources, type Results, type RunInfo } from "../core/runs";
+import { outcomes, type Details, type Tally, type Progress, type Resources, type Results, type RunInfo } from "../core/runs";
 import { InvalidConfig } from "../core/resolve";
-import type { Database } from "./database";
+import { Queries } from "./queries";
 
-const infoFields = `runId,name,status,reason,executionMode,experimentMode,models,gameCount,pairCount,
+const infoFields = `runId,experimentId,sourceId,name,status,reason,executionMode,experimentMode,models,gameCount,pairCount,
   concurrency,maxApiCalls,createdAt,startedAt,finishedAt,elapsedMs,
   (SELECT count(*) FROM games WHERE runId=r.runId AND status='completed') AS completed,
   (SELECT count(*) FROM games WHERE runId=r.runId AND status='failed') AS failed,
@@ -15,10 +15,9 @@ const info = (row: Row): RunInfo => ({
   cancelled: row.status === "cancelled" ? row.gameCount - row.completed - row.failed : row.cancelled,
 });
 
-export class Reports {
-  constructor(readonly db: Database) {}
+export class Reports extends Queries {
   list(page: number) {
-    const rows = this.db.all<Row>("SELECT " + infoFields + " FROM runs r ORDER BY status IN ('planned','running') DESC,rowid DESC LIMIT 21 OFFSET ?", page * 20);
+    const rows = this.db.all<Row>("SELECT " + infoFields + " FROM runs r ORDER BY status IN ('planned','running','pausing') DESC,rowid DESC LIMIT 21 OFFSET ?", page * 20);
     return { runs: rows.slice(0, 20).map(info), more: rows.length > 20 };
   }
   get(id: string) {
@@ -28,8 +27,8 @@ export class Reports {
   }
   details(id: string): Details {
     const run = this.get(id);
-    const row = this.db.one<{snapshot:string; gitCommit:string|null; dirty:number|null; build:string}>(
-      "SELECT snapshot,gitCommit,dirty,build FROM runs WHERE runId=?", id)!;
+    const row = this.db.one<{snapshot:string; gitCommit:string|null; dirty:number|null; build:string; schemaVersion:1|2; rng:string; reserved:number}>(
+      "SELECT snapshot,schemaVersion,rng,gitCommit,dirty,build,reserved FROM runs WHERE runId=?", id)!;
     return { ...run, ...row, snapshot: JSON.parse(row.snapshot), dirty: row.dirty === null ? null : !!row.dirty };
   }
   resources(id: string) {
@@ -39,10 +38,23 @@ export class Reports {
       count(inputTokens) AS inputKnown, count(outputTokens) AS outputKnown, count(totalTokens) AS totalKnown
       FROM llm_calls WHERE runId=?`, id)!;
   }
-  progress(id: string): Progress {
-    return { ...this.get(id), ...this.resources(id),
-      active: this.db.all<{gameId:string}>("SELECT gameId FROM games WHERE runId=? AND status='running'", id).map(g => g.gameId),
-      events: this.db.all("SELECT time,message FROM run_events WHERE runId=? ORDER BY id DESC LIMIT 10", id) };
+  progress(id: string, liveMs?:number): Progress {
+    const run=this.get(id);
+    const elapsedMs=liveMs ?? run.elapsedMs;
+    const prepared=this.db.one<{n:number}>("SELECT count(*) n FROM games WHERE runId=?",id)!.n;
+    const currentGames=this.db.all<Progress["currentGames"][number]>(`
+      SELECT gameId,seed,(seed-json_extract(r.snapshot,'$.experiment.seedStart'))*
+        (CASE WHEN pairId IS NULL THEN 1 ELSE 2 END)+cast(substr(gameId,-1) AS INTEGER) AS gameNumber
+      FROM games g JOIN runs r USING(runId) WHERE runId=? AND g.status='running' ORDER BY gameNumber`,id);
+    const done=run.completed+this.db.one<{n:number}>(
+      "SELECT count(*) n FROM games WHERE runId=? AND status='failed' AND startedAt IS NOT NULL",id)!.n;
+    const remaining=run.gameCount-run.completed-run.failed-run.cancelled;
+    const gamesPerMinute=done && elapsedMs ? done*60000/elapsedMs : null;
+    return { ...run, ...this.resources(id), elapsedMs, prepared, currentGames,
+      active:currentGames.map(g=>g.gameId), running:currentGames.length,
+      waiting:run.status==="failed" ? 0 : remaining-currentGames.length, incompletePairs:run.pairCount-run.completedPairs,
+      gamesPerMinute,etaMs:done>=2 && gamesPerMinute && run.status==="running" ? Math.round(60000*remaining/gamesPerMinute) : null,
+      events: this.db.all("SELECT id,time,message,status,reason FROM run_events WHERE runId=? ORDER BY id DESC LIMIT 10", id) };
   }
   results(id: string): Results {
     const row = this.db.one<{data:string}>("SELECT data FROM run_summaries WHERE runId=?", id);
@@ -51,16 +63,18 @@ export class Reports {
   }
   summarize(id: string) {
     const run = this.get(id);
-    const rows = this.db.all<Outcome & {validPair:number}>(`SELECT winner,good,evil,g.pairId,p.status='completed' AS validPair
-      FROM games g LEFT JOIN pairs p USING(runId,pairId)
-      WHERE g.runId=? AND g.status='completed' AND winner IN ('GOOD','EVIL') AND winReason IS NOT NULL`, id);
+    const rows = this.db.all<Tally & {validPair:number}>(`SELECT winner,good,evil,NULL AS pairId,
+      p.status='completed' AS validPair,count(*) AS n FROM games g LEFT JOIN pairs p USING(runId,pairId)
+      WHERE g.runId=? AND g.status='completed' AND winner IN ('GOOD','EVIL') AND winReason IS NOT NULL
+      GROUP BY winner,good,evil,validPair`, id);
     const valid = rows.filter(r => r.validPair);
-    const scores = new Map<string, number>();
-    for (const g of valid) {
-      const won = (g.winner === "GOOD" ? g.good : g.evil) === "A";
-      scores.set(g.pairId!, (scores.get(g.pairId!) ?? 0) + Number(won));
-    }
-    const totals = Array.from(scores.values());
+    const pairs=run.pairCount ? this.db.one<NonNullable<Results["pairs"]>>(`
+      SELECT count(*) FILTER(WHERE wins=2) a,count(*) FILTER(WHERE wins=0) b,
+        count(*) FILTER(WHERE wins=1) split, ?-count(*) incomplete FROM (
+          SELECT sum((CASE winner WHEN 'GOOD' THEN good ELSE evil END)='A') wins
+          FROM games g JOIN pairs p USING(runId,pairId)
+          WHERE g.runId=? AND p.status='completed' AND g.status='completed' AND winner IN ('GOOD','EVIL')
+            AND winReason IS NOT NULL GROUP BY g.pairId HAVING count(*)=2)`,run.pairCount,id)! : null;
     const counts = this.db.one<Pick<Results,"decisions"|"uncommitted"|"auto"|"fallback"|"rescue">>(`SELECT
       count(commitIndex) AS decisions, count(*)-count(commitIndex) AS uncommitted,
       count(commitIndex) FILTER(WHERE json_extract(data,'$.auto')) AS auto,
@@ -70,8 +84,7 @@ export class Reports {
     const result: Results = {
       ...counts, resources: this.resources(id), elapsedMs: run.elapsedMs,
       all: outcomes(rows, !!run.pairCount), paired: run.pairCount ? outcomes(valid, true) : null,
-      pairs: run.pairCount ? { a: totals.filter(s => s === 2).length, b: totals.filter(s => !s).length,
-        split: totals.filter(s => s === 1).length, incomplete: run.pairCount - scores.size } : null,
+      pairs,
       issues: this.db.all(`SELECT gameId AS id,coalesce(failureReason,status) AS reason FROM games
         WHERE runId=? AND status!='completed' UNION ALL
         SELECT pairId,coalesce(reason,status) FROM pairs WHERE runId=? AND status!='completed' LIMIT 20`, id, id),

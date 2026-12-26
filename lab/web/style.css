@@ -149,3 +149,12 @@ progress { width:100%; accent-color:var(--accent); height:18px; margin:10px 0 }
 }
 @media (max-width:420px) { .five,.three { grid-template-columns:1fr } }
 @media (prefers-reduced-motion: reduce) { * { transition:none !important } }
+
+.usage .row { margin-block:12px; align-items:end }
+.usage table { font-variant-numeric:tabular-nums }
+.usage .scroll { margin-top:16px }
+.usage td,.usage th { padding:9px }
+.usage td:first-child { white-space:normal; min-width:165px }
+.usage td button { padding:0; border:0; color:var(--accent); text-align:left; background:transparent }
+.usage td button:hover { text-decoration:underline }
+.usage td small { font-size:.75rem }

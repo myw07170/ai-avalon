@@ -8,6 +8,7 @@ import { previewPlan } from "../core/plan";
 import { metrics } from "../core/evaluation";
 import { maxBytes, PresetStore } from "./store";
 import { providerContext } from "./providers";
+import type { RecordKind } from "../core/records";
 import { Manager } from "./manager";
 
 export interface ApiOptions { root: string; envFile: string; port: number }
@@ -55,10 +56,24 @@ export function createApi({ root, envFile, port }: ApiOptions) {
       return send(403, { error: "Local Lab requests only." });
     try {
       const path = req.url;
+      if (method==="GET" && path && (path.startsWith("/runs/") || path.startsWith("/usage"))) {
+        const [pathname,search]=path.split("?",2);
+        const params=Object.fromEntries(new URLSearchParams(search));
+        if (pathname==="/usage") return send(200,runs().usage(params));
+        const records=/^\/runs\/([0-9a-f-]{36})\/(games|pairs|attempts|decisions|calls|events|gameEvents|telemetry|segments)(?:\/([a-z0-9-]+))?$/.exec(pathname!);
+        if (records) {
+          const id=z.uuid().parse(records[1]);
+          const kind=records[2] as RecordKind;
+          const key=records[3];
+          if (!key) return send(200,runs().records(id,kind,params));
+          if (kind==="games") return send(200,runs().game(id,key));
+          if (kind==="pairs") return send(200,runs().pair(id,key));
+        }
+      }
       if (path?.startsWith("/runs")) {
         const list = /^\/runs(?:\?page=(\d{1,7}))?$/.exec(path);
         if (method === "GET" && list) return send(200,runs().list(Number(list[1] ?? 0)));
-        const match = /^\/runs\/([0-9a-f-]{36})(?:\/(progress|results|resume|cancel|rerun))?$/.exec(path);
+        const match = /^\/runs\/([0-9a-f-]{36})(?:\/(progress|results|resume|pause|cancel|rerun))?$/.exec(path);
         if (method === "GET" && match) {
           const id = z.uuid().parse(match[1]);
           if (!match[2]) return send(200,runs().details(id));
@@ -74,9 +89,9 @@ export function createApi({ root, envFile, port }: ApiOptions) {
             const id = z.uuid().parse(match[1]);
             const op = match[2];
             if (op === "resume" || op === "rerun") return send(202,runs().launch(body,op,id));
-            if (op === "cancel") {
+            if (op === "pause" || op === "cancel") {
               z.strictObject({}).parse(body);
-              return send(202,runs().cancel(id));
+              return send(202,runs()[op](id));
             }
           }
         }

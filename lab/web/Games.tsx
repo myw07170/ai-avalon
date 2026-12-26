@@ -324,7 +324,7 @@ export function Inspector({ run, game, live }: { run: Run; game: string; live: b
                 p.harnessPresetId + " v" + p.harnessVersion,
                 <>
                   {p.modelPresetId} v{p.modelVersion}
-                  {group && <ModelDetails model={group.model} />}
+                  {group && <ModelDetails model={group.model} frozen />}
                 </>,
               ];
             })}

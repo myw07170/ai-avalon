@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { RunInfo, Progress } from "../core/runs";
 import type { Reports } from "../server/results";
 import type { EvaluationJob } from "../core/engine";
-import { api, errorText, modeNames, Json, Select, type Data } from "./shared";
+import { api, errorText, modeNames, Json, Select, thinkingSummary, type Data } from "./shared";
 import { t, l, label, name } from "./i18n";
 import {
   query,
@@ -293,6 +293,7 @@ function Monitor({ p }: { p: Progress }) {
 }
 export function Config({ run }: { run: Run }) {
   const s = run.snapshot;
+  const remote = s.experiment.executionMode === "remote";
   return (
     <>
       <section className="panel">
@@ -318,6 +319,14 @@ export function Config({ run }: { run: Run }) {
           <dd>
             {name(s.evaluation)} · v{s.evaluation.version}
           </dd>
+          <dt>{t("Game concurrency")}</dt>
+          <dd>{s.experiment.concurrency}</dd>
+          {remote && (
+            <>
+              <dt>{t("Request concurrency")}</dt>
+              <dd>{s.experiment.requestConcurrency ?? s.experiment.concurrency}</dd>
+            </>
+          )}
         </dl>
         {run.sourceId && (
           <a href={"#runs/" + run.sourceId}>
@@ -325,7 +334,7 @@ export function Config({ run }: { run: Run }) {
           </a>
         )}
         <Table
-          heads={[t("Group"), "Harness", t("Model"), t("Temperature"), "Token", "ms", t("retry")]}
+          heads={[t("Group"), "Harness", t("Model"), t("Temperature"), "Token", ...(remote ? [t("Deep thinking")] : []), "ms", t("retry")]}
           rows={[s.groupA, s.groupB].flatMap((g, i) =>
             g
               ? [
@@ -335,6 +344,7 @@ export function Config({ run }: { run: Run }) {
                     g.model.model + " v" + g.model.version,
                     g.model.temperature ?? t("default"),
                     g.model.maxTokens ?? t("default"),
+                    ...(remote ? [thinkingSummary(g.model)] : []),
                     g.model.timeoutMs,
                     g.model.maxRetries,
                   ],

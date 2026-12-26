@@ -41,8 +41,14 @@ Smoke 保留进程或 lab/.env.local 的 LAB_LLM_PROVIDER 选择，只接受 moc
 1. [实验运行指南](running-experiments.md)说明操作流程。POST /api/runs/prepare 接收 start 与实验 ID 或草稿，也支持 resume、rerun 与 sourceId。准备阶段只校验，返回运行摘要和十分钟有效的一次性确认标识。POST /api/runs 或 /api/runs/{id}/resume、rerun 重新校验快照及付费授权。已接受的标识与 Run ID 同事务持久化，重试只返回同一任务。
 2. Node 端 Manager 独占本地数据库，每次执行一个 Run。服务启动识别中断，关闭网页不会触发取消。GET /api/runs?page=0 返回分页历史，追加 /{id} 取详情，/progress 返回计数、运行游戏、吞吐率、ETA 和最近十条事件，/results 读取独立摘要。运行时 Mock 每 250 毫秒轮询，Remote 每秒一次。
 3. [执行器](../../lab/runner/experiment.ts) 接受 Resolution、GameSink、取消控制器和可选服务端连接。按批次保存计划，从同一 planGames 迭代开局。任务池限制同时执行的游戏数。每局独立注入 harnessByPlayer、isolatedRng、clientForTurn 和受限客户端。每批向事件循环让出执行权。任何对局信息都不扩展 AI 请求协议。
-4. Remote 复用 createAiClient。按 selfId 选择模型，在共享 Qwen 队列中取得许可后再启动单次超时。fetchFn 发送前事务扣减预算，响应后只写脱敏字段。禁止自动重定向。预算不足时等待最后的在途请求记录用量，再停止。人工取消中止排队和在途请求。
+4. Remote 复用 createAiClient。按 selfId 选择模型，通过 extraBody 传入 Qwen 的 `enable_thinking`，仅在开启且指定预算时传入 `thinking_budget`。每个 Run 共用一个 Qwen 队列，获得许可后再启动单次超时，同一决策重试期间持有许可。fetchFn 发送前事务扣减预算，响应后只写脱敏字段。禁止自动重定向。预算不足时等待最后的在途请求记录用量，再停止。人工取消中止排队和在途请求。
 5. 采用 Node 24 内置 SQLite、WAL、FULL 同步、外键及独占锁，方便原子预算和跨表恢复。配置仍为 JSON。Git 提交和工作区状态用于追溯，服务构建指纹与冻结快照用于续跑校验。运行记录和中断尝试见[数据契约](data-model.md)。Vite 只向 Web 提供受限目录，凭据只在服务端解析。
+
+### 推理与并发
+
+- 新实验解析预设时，Qwen 的 `enableThinking` 缺省为 false，未启用的 `thinkingBudget` 在快照中归为 null。Harness 对照校验实际生效的模型参数。Remote 的 `requestConcurrency` 缺省为场景人数，解析后冻结为具体数值。原始预设保持不变。
+- `concurrency` 控制同时运行的局数，`requestConcurrency` 限制所有游戏合计的在途远程决策。沿用 runGame 的同批玩家视图、独立随机流和按座位提交。发言逐人推进，组队投票和任务出牌可并行。自动动作不申请许可。
+- Run Again 与 Resume 从历史快照解析。旧快照缺少思考开关时不发送思考参数，缺少请求并发时复用原游戏并发。无需改写历史数据库。Resume 保留构建指纹和完整快照校验。
 
 ### 控制与恢复
 

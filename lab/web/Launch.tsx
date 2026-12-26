@@ -3,7 +3,7 @@ import { label, message, name, t } from "./i18n";
 import type { Experiment } from "../core/presets";
 
 import type { Confirmation, RunInfo } from "../core/runs";
-import { api, Check, errorText, modeNames } from "./shared";
+import { api, Check, errorText, modeNames, thinkingSummary } from "./shared";
 
 function Offline() {
   return (
@@ -92,12 +92,14 @@ export function Launch({
               <dt>{t("Group A")}</dt>
               <dd>
                 {name(s.groupA.harness)} · {name(s.groupA.model)}
+                {remote && ` · ${t("Deep thinking")} ${thinkingSummary(s.groupA.model)}`}
               </dd>
               {s.groupB && (
                 <>
                   <dt>{t("Group B")}</dt>
                   <dd>
                     {name(s.groupB.harness)} · {name(s.groupB.model)}
+                    {remote && ` · ${t("Deep thinking")} ${thinkingSummary(s.groupB.model)}`}
                   </dd>
                 </>
               )}
@@ -115,8 +117,14 @@ export function Launch({
               <dd>
                 {summary.gameCount} {t("games")} · {summary.pairCount} {t("pairs")}
               </dd>
-              <dt>{t("Concurrency")}</dt>
+              <dt>{t("Game concurrency")}</dt>
               <dd>{s.experiment.concurrency}</dd>
+              {remote && (
+                <>
+                  <dt>{t("Request concurrency")}</dt>
+                  <dd>{s.experiment.requestConcurrency ?? s.experiment.concurrency}</dd>
+                </>
+              )}
               <dt>{t("Max API calls")}</dt>
               <dd>{s.experiment.maxApiCalls.toLocaleString()}</dd>
               {summary.operation === "resume" && (

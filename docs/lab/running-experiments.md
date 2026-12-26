@@ -28,10 +28,21 @@ pnpm.cmd lab:dev
 1. 按 [Lab 说明](../../lab/README.md) 在 `lab/.env.local` 填写 Lab 专属的 `LAB_QWEN_API_KEY` 和受信任的 `LAB_QWEN_BASE_URL`。使用套餐提供的 HTTPS 基础地址，客户端会追加 `/chat/completions`。不要在模型 ID、名称、描述、网页、导入文件或命令行参数中填写凭据。修改文件后重启 Lab。
 2. 在 Models & Providers 检查 Qwen Plan 的 Configured 状态。它仅检查本地配置，不发送探测请求。确认套餐已授权使用相应模型及兼容的参数。
 3. 创建 Model，填写真实 Model ID、Temperature、Max tokens、Timeout 和 Max retries。温度和输出上限留空时不发送对应参数。模型对抗需要两个不同的模型 ID，Harness 对抗使用同一模型。
-4. 在 Experiment Setup 选 Remote。首次验证可用一个种子、并发 1，并按可承担的实际费用设置调用上限。注意一局包含多次决策。检查配置、模型、游戏数和并发，阅读费用提示，勾选授权后启动。
+4. 在 Experiment Setup 选 Remote。首次验证可用一个种子、游戏并发 1，并按套餐限制设置模型请求并发和调用上限。检查确认页上的模型、深度思考、游戏数和两项并发，阅读费用提示，勾选授权后启动。
 5. Max API calls 限制本次 Run 全部座位的请求总数。重试、失败和取消前发出的请求都占预算。调用次数不能换算为固定费用。供应商的计费、Token 和限流策略由套餐决定，未知用量显示 N/A。
 
-本地服务一次执行一个 Run。Concurrency 限制同时运行的局数，允许 1–256。共享 Qwen Profile 同时处理的远程决策数也受此限制。重试依次执行，单次超时从获得执行资格后开始。达到调用上限后无法发送新请求，若仍需调用，Run 以 budget_exhausted 结束，保留已有成果。
+### 控制思考和并发
+
+在 **Models & Providers** 编辑 Qwen 模型。新实验默认关闭 **Deep thinking**，包括从旧模型预设启动的实验。首次开启时 **Thinking budget (tokens)** 预填 1024，可填 1–262144 的整数，清空后使用供应商默认预算。关闭时不发送预算。Max tokens 仍单独设置。请核对具体模型对[思考参数](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions)的支持。
+
+在 **Experiment Setup → Advanced settings** 设置两项并发，各允许 1–256。
+
+- **Game concurrency** 控制同时运行的局数，默认 1。
+- **Request concurrency** 控制本次 Run 所有对局共享的远程决策上限。留空时跟随单桌人数，手动填写可固定上限。例如五人局设为 5 时，一局中五名玩家可同时投票。即使同时跑两局，也只会有最多五个远程决策在执行。填 1 可让模型请求逐个执行。
+
+同桌发言依次进行。投票和任务出牌可同批并行，统一按座位顺序提交，自动出牌不调用模型。重试依次执行，单次超时从获得执行资格后开始。达到调用上限后无法发送新请求，若仍需调用，Run 以 budget_exhausted 结束，保留已有成果。
+
+要用新默认值，请从 Experiment Setup 启动。对升级前的运行点 **Run Again** 会沿用供应商默认思考设置，模型请求并发仍等于原游戏并发。
 
 ## 暂停、取消、中断和再次运行
 

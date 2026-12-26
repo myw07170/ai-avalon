@@ -166,7 +166,11 @@ export function report(comparison: Comparison, language: "en" | "zh", html: bool
       [l("任务人数 / 失败阈值", "Team size / failures required")]: run.snapshot.missions
         .map((m) => m.teamSize + "/" + m.failsRequired)
         .join(" · "),
-      [l("并发 / 调用预算", "Concurrency / call budget")]: e.concurrency + " / " + e.maxApiCalls,
+      [l("游戏并发数", "Game concurrency")]: e.concurrency,
+      ...(e.executionMode === "remote" && {
+        [l("模型请求并发数", "Request concurrency")]: e.requestConcurrency ?? e.concurrency,
+      }),
+      [l("调用预算", "Call budget")]: e.maxApiCalls,
       [l("预期差异", "Expected differences")]: e.expectedDifferences?.join(", ") || "—",
       [l("评价配置", "Evaluation preset")]:
         result.preset.id +
@@ -194,6 +198,12 @@ export function report(comparison: Comparison, language: "en" | "zh", html: bool
       model: g.model.model,
       temperature: g.model.temperature,
       maxTokens: g.model.maxTokens,
+      ...(e.executionMode === "remote" && {
+        [l("深度思考", "Deep thinking")]: g.model.enableThinking === undefined
+          ? l("供应商默认值", "Provider default") : g.model.enableThinking ? l("开启", "On") : l("关闭", "Off"),
+        [l("思考预算（Token）", "Thinking budget (tokens)")]: g.model.enableThinking
+          ? g.model.thinkingBudget ?? l("供应商默认值", "Provider default") : "—",
+      }),
       timeoutMs: g.model.timeoutMs,
       maxRetries: g.model.maxRetries,
       persona: g.harness.context.includePersona,

@@ -27,8 +27,9 @@ export function settings(h: Harness) {
   return { context: h.context, memory: h.memory, experience: h.experience };
 }
 function parameters(m: Model) {
-  const { providerProfileId, model, maxRetries, maxTokens, timeoutMs, temperature } = m;
-  return { providerProfileId, model, maxRetries, maxTokens, timeoutMs, temperature };
+  const { providerProfileId, model, maxRetries, maxTokens, timeoutMs, temperature, enableThinking } = m;
+  return { providerProfileId, model, maxRetries, maxTokens, timeoutMs, temperature, enableThinking,
+    thinkingBudget: enableThinking ? m.thinkingBudget ?? null : null };
 }
 export function compare(a: ResolvedGroup, b: ResolvedGroup, expected: string[]) {
   const diff: Difference[] = [];
@@ -51,7 +52,8 @@ export function compare(a: ResolvedGroup, b: ResolvedGroup, expected: string[]) 
   return diff;
 }
 
-export function resolveExperiment(catalog: Catalog, input: unknown, statuses: ProviderStatus[] = []) {
+export function resolveExperiment(catalog: Catalog, input: unknown, statuses: ProviderStatus[] = [],
+  source: "preset" | "snapshot" = "preset") {
   const experiment = schemas.experiments.parse(typeof input === "string"
     ? requireRef(catalog.experiments, input, "experiment") : input);
   const scenario = schemas.scenarios.parse(requireRef(catalog.scenarios, experiment.scenarioPresetId, "scenarioPresetId"));
@@ -60,6 +62,19 @@ export function resolveExperiment(catalog: Catalog, input: unknown, statuses: Pr
   const warnings = checkConfig(rules).filter(i => i.severity === "warning").map(i => i.code as string);
   const groupA = resolveGroup(catalog, experiment.groupA, "groupA");
   const groupB = experiment.groupB ? resolveGroup(catalog, experiment.groupB, "groupB") : null;
+  // Missing fields in a frozen run mean provider defaults and the original shared concurrency.
+  // Apply today's defaults only to new runs, including starts from older saved presets.
+  if (source === "preset") {
+    if (experiment.executionMode === "remote") experiment.requestConcurrency ??= scenario.playerCount;
+    else delete experiment.requestConcurrency;
+    for (const group of [groupA, groupB]) {
+      if (group?.provider.provider !== "qwen") continue;
+      // Keep schema field order stable for the serialized resume fingerprint, even
+      // when an imported preset contains a dormant budget without a switch.
+      const { enableThinking = false, thinkingBudget, ...rest } = group.model;
+      group.model = { ...rest, enableThinking, thinkingBudget: enableThinking ? thinkingBudget ?? null : null };
+    }
+  }
   const expected = experiment.expectedDifferences ?? [];
   const diff = groupB ? compare(groupA, groupB, expected) : [];
   const behavior = diff.filter(d => d.kind !== "display");

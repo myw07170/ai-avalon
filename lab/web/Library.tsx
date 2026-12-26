@@ -154,6 +154,27 @@ function Editor({ item, data, change }: { item: Preset; data: Data; change: (p: 
           onChange={(maxRetries) => patch({ maxRetries })}
         />
         <small className="wide">{t("Leave temperature or token limit empty to use provider defaults.")}</small>
+        {item.providerProfileId === "qwen-plan" && (
+          <>
+            <Check
+              label={t("Deep thinking")}
+              value={item.enableThinking ?? false}
+              onChange={(enableThinking) => patch({
+                enableThinking,
+                ...(enableThinking && item.thinkingBudget === undefined && { thinkingBudget: 1024 }),
+              })}
+            />
+            <Num
+              label={t("Thinking budget (tokens)")}
+              value={item.thinkingBudget ?? null}
+              disabled={!item.enableThinking}
+              max={262144}
+              optional
+              onChange={(v) => patch({ thinkingBudget: Number.isNaN(v) ? null : v })}
+            />
+            <small className="wide">{t("Leave the thinking budget empty to use the provider default.")}</small>
+          </>
+        )}
       </div>
     );
   }
@@ -271,6 +292,7 @@ export function LibraryPage({ data, refresh, open, notify, models }: Actions & {
         name: "",
         description: "",
         providerProfileId: "qwen-plan",
+        enableThinking: false,
         model: "",
         temperature: 0.8,
         maxRetries: 2,

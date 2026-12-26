@@ -68,7 +68,7 @@ export class Manager extends Reports {
     } else {
       const original = this.details(input.sourceId);
       this.provider.assertSafe(original.snapshot);
-      resolution = resolveExperiment(historical(original.snapshot),original.snapshot.experiment,this.provider.statuses);
+      resolution = resolveExperiment(historical(original.snapshot),original.snapshot.experiment,this.provider.statuses,"snapshot");
       if (input.operation === "resume") {
         if (original.status !== "interrupted" && original.status !== "paused") throw new InvalidConfig("Only paused or interrupted runs can resume.");
         if (original.build !== build || JSON.stringify(resolution.snapshot) !== JSON.stringify(original.snapshot))

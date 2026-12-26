@@ -552,7 +552,9 @@ export function Setup({
         )}
         <details open={draft.executionMode === "remote"}>
           <summary>
-            {t("Advanced settings")} · {draft.concurrency} {t("concurrent")} · {draft.maxApiCalls}{" "}
+            {t("Advanced settings")} · {t("Game concurrency")} {draft.concurrency}
+            {draft.executionMode === "remote" && ` · ${t("Request concurrency")} ${draft.requestConcurrency ?? scenario?.playerCount ?? "—"}`}
+            {" · "}{draft.maxApiCalls}{" "}
             {t("API calls max")}
           </summary>
           <div className="grid three">
@@ -563,16 +565,29 @@ export function Setup({
               onChange={(seedStart) => patch({ seedStart })}
             />
             <Num
-              label={t("Concurrency")}
+              label={t("Game concurrency")}
+              max={256}
               value={draft.concurrency}
               onChange={(concurrency) => patch({ concurrency })}
             />
+            {draft.executionMode === "remote" && (
+              <Num
+                label={t("Request concurrency")}
+                value={draft.requestConcurrency ?? null}
+                max={256}
+                placeholder={t("Automatic") + " · " + (scenario?.playerCount ?? "—")}
+                onChange={(v) => patch({ requestConcurrency: Number.isNaN(v) ? undefined : v })}
+              />
+            )}
             <Num
               label={t("Max API calls")}
               value={draft.maxApiCalls}
               onChange={(maxApiCalls) => patch({ maxApiCalls })}
             />
           </div>
+          {draft.executionMode === "remote" && (
+            <small>{t("Request concurrency")} · {t("Shared across all games. Leave empty to use the player count.")}</small>
+          )}
           {original.id && <Text label={t("Preset ID")} value={draft.id} disabled onChange={() => {}} />}
           <Text
             label={t("Description")}

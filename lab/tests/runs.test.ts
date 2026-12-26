@@ -9,6 +9,7 @@ import { builtins } from "../config/builtins";
 import { Manager } from "../server/manager";
 import { providerContext } from "../server/providers";
 import { Telemetry } from "../server/telemetry";
+import { report } from "../server/report";
 import type { FetchFn } from "@/lib/ai/client";
 import { resolveExperiment } from "../core/resolve";
 import { previewPlan } from "../core/plan";
@@ -144,6 +145,9 @@ it("requires Lab credentials and a separate explicit confirmation",async () => {
 });
 it("counts retries and concurrent calls at a loopback provider without leaking errors",async () => {
   const requests: {model:string;temperature:number;max_tokens:number}[] = [];
+  const experiment = remote();
+  Object.assign(catalog.models[1]!, {enableThinking:true,thinkingBudget:1024});
+  Object.assign(catalog.models[2]!, {enableThinking:false,thinkingBudget:456});
   const server = createServer(async (req,res) => {
     const data = [];
     for await (const chunk of req) data.push(chunk);
@@ -157,13 +161,17 @@ it("counts retries and concurrent calls at a loopback provider without leaking e
   if (!addr || typeof addr==="string") throw new Error();
   try {
     await configure((url,init) => fetch("http://127.0.0.1:"+addr.port+new URL(url).pathname,init));
-    const id = launch({...remote(),maxApiCalls:7});
+    const id = launch({...experiment,maxApiCalls:7});
     await manager.idle();
     expect(requests).toHaveLength(7);
     expect(new Set(requests.map(r=>r.model)).size).toBe(2);
     for (const r of requests) {
       const i = Number(r.model.slice(-1));
       expect(r).toMatchObject({temperature:i,max_tokens:100+i});
+      expect(r).toMatchObject({enable_thinking:i===0});
+      if (i===0) expect(r).toHaveProperty("thinking_budget",1024);
+      else expect(r).not.toHaveProperty("thinking_budget");
+      expect(r).not.toHaveProperty("reasoning_effort");
     }
     const p = manager.progress(id);
     expect(p).toMatchObject({calls:7,reserved:7,reason:"budget_exhausted",status:"failed",completedPairs:0});
@@ -212,7 +220,7 @@ it("cancels pending requests without dispatching further calls",async () => {
   expect(manager.research.ready(id).observations[0]!.resources.cancelled.calls).toBe(2);
 });
 it("routes every paid decision by seat, rescues invalid teams, and excludes echoed private data",async () => {
-  const e = remote();
+  const e = {...remote(),concurrency:2,requestConcurrency:3};
   const content = JSON.stringify({team:[1],statement:secret,content:secret,reasoning:"private-chain-marker",
     approve:true,success:true,targetId:1});
   let inFlight = 0, peak = 0;
@@ -228,7 +236,7 @@ it("routes every paid decision by seat, rescues invalid teams, and excludes echo
   });
   const id = launch(e);
   await manager.idle();
-  expect(peak).toBe(2);
+  expect(peak).toBe(3);
   const r = manager.results(id);
   expect(r.all.games).toBe(2);
   expect(r.rescue).toBeGreaterThan(0);
@@ -486,9 +494,105 @@ it("keeps an explicitly failed game skipped after pause and distinguishes discar
   expect(manager.progress(id)).toMatchObject({status:"failed",failed:1,completed:3,completedPairs:1});
 },30000);
 
+it("serializes speeches, overlaps five votes and two secret cards, then commits in seat order",async()=>{
+  const e:Experiment={...mock(),executionMode:"remote",concurrency:1,maxApiCalls:12,
+    groupA:{...mock().groupA,modelPresetId:remote().groupA.modelPresetId}};
+  const peaks:Record<string,number>={}, finished:number[]=[], requests:Record<string,unknown>[]=[];
+  const original=orchestrator.runGame;
+  const submitted:Record<string,number[]>={};
+  vi.spyOn(orchestrator,"runGame").mockImplementation(options=>original({
+    ...options,
+    clientForTurn(rng) {
+      const client=options.clientForTurn!(rng);
+      return {decide(req) {
+        (submitted[req.kind]??=[]).push(req.view.progress.submitted);
+        expect(req.view.players.every(p=>!("role" in p))).toBe(true);
+        expect(req.view).not.toHaveProperty("pending");
+        return client.decide(req);
+      }};
+    },
+  }));
+  let active=0;
+  await configure(async(_,init)=>{
+    const {kind,playerId}=manager.db.one<{kind:string;playerId:number}>(
+      "SELECT kind,playerId FROM decisions ORDER BY rowid DESC LIMIT 1")!;
+    requests.push(JSON.parse(String(init.body)));
+    peaks[kind]=Math.max(peaks[kind]??0,++active);
+    await new Promise(resolve=>setImmediate(resolve));
+    if(kind==="VOTE") {
+      if(playerId===0) await new Promise(resolve=>setImmediate(resolve));
+      finished.push(playerId);
+    }
+    active--;
+    // The test provider selects both evil seats so neither card is automatic.
+    const team=manager.db.all<{seat:number}>("SELECT seat FROM players WHERE faction='EVIL' ORDER BY seat").map(p=>p.seat);
+    return Response.json({choices:[{message:{content:JSON.stringify({
+      team,statement:"ok",content:"ok",approve:true,success:true,reasoning:"private"
+    })}}]});
+  });
+  const id=launch(e);
+  await manager.idle();
+  expect(manager.progress(id)).toMatchObject({reason:"budget_exhausted",reserved:12});
+  expect(peaks).toEqual({TEAM_PROPOSAL:1,SPEECH:1,VOTE:5,MISSION_CARD:2});
+  // The leader's proposal statement is the first speech.
+  expect(submitted.SPEECH).toEqual([1,2,3,4]);
+  expect(submitted.VOTE).toEqual([0,0,0,0,0]);
+  expect(submitted.MISSION_CARD).toEqual([0,0]);
+  expect(finished.at(-1)).toBe(0);
+  for(const request of requests){
+    expect(request).toHaveProperty("enable_thinking",false);
+    expect(request).not.toHaveProperty("thinking_budget");
+  }
+  const decisions=manager.records(id,"decisions").items;
+  expect(decisions.filter(d=>d.kind==="VOTE").sort((a,b)=>a.commitIndex!-b.commitIndex!).map(d=>d.playerId))
+    .toEqual([0,1,2,3,4]);
+  expect(decisions.filter(d=>d.kind==="MISSION_CARD" && d.commitIndex!=null)).toHaveLength(2);
+});
+
+it("preserves provider defaults and the shared limit when rerunning a pre-thinking snapshot",async()=>{
+  const e:Experiment={...mock(),executionMode:"remote",maxApiCalls:10,
+    groupA:{...mock().groupA,modelPresetId:remote().groupA.modelPresetId}};
+  catalog.models[1]!.enableThinking=true;
+  const requests:Record<string,unknown>[]=[];
+  let active=0,peak=0;
+  await configure(async(_,init)=>{
+    requests.push(JSON.parse(String(init.body)));
+    peak=Math.max(peak,++active);
+    await new Promise(resolve=>setImmediate(resolve));
+    active--;
+    return Response.json({choices:[{message:{content:JSON.stringify({
+      team:[1,2],statement:"ok",content:"ok",approve:true,success:true,reasoning:"private"
+    })}}]});
+  });
+  const id=launch(e);
+  await manager.idle();
+  expect(peak).toBe(5);
+  expect(requests[0]).toHaveProperty("enable_thinking",true);
+  expect(requests[0]).not.toHaveProperty("thinking_budget");
+  const old=manager.details(id).snapshot;
+  delete old.experiment.requestConcurrency;
+  delete old.groupA.model.enableThinking;
+  delete old.groupA.model.thinkingBudget;
+  manager.db.write("UPDATE runs SET snapshot=? WHERE runId=?",JSON.stringify(old),id);
+  requests.length=peak=0;
+  const {token,snapshot}=manager.prepare({operation:"rerun",sourceId:id});
+  expect(snapshot).toEqual(old);
+  const rerun=manager.launch({token,acceptCharges:true},"rerun",id);
+  await manager.idle();
+  expect(peak).toBe(1);
+  expect(requests).toHaveLength(10);
+  for(const request of requests){
+    expect(request).not.toHaveProperty("enable_thinking");
+    expect(request).not.toHaveProperty("thinking_budget");
+  }
+  const data=manager.exports.compare([id,rerun.runId],id);
+  expect(report(data,"zh",false)).toContain("供应商默认值");
+  expect(report(data,"en",true)).toContain("Request concurrency");
+});
+
 it("keeps a prepared vote uncommitted when a concurrent sibling fails",async()=>{
   const model=remote().groupA.modelPresetId;
-  const e:Experiment={...mock(),executionMode:"remote",concurrency:5,
+  const e:Experiment={...mock(),executionMode:"remote",concurrency:1,
     groupA:{modelPresetId:model,harnessPresetId:"reflective-v1"}};
   const seen:number[]=[];
   await configure(async(_,init)=>{

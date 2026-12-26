@@ -5,7 +5,7 @@ import type { GameSummary, Page } from "../core/records";
 import type { Comparison, ExportJob, ExportFile } from "../core/comparison";
 import { type Run, RunList, selection } from "./Runs";
 import { t, label, language, l, name } from "./i18n";
-import { api, errorText, Select, type Data } from "./shared";
+import { api, errorText, Select, thinkingSummary, type Data } from "./shared";
 import { Table, Pager, Filter, num, pct, query, update, useApi, scopeLabel, Bar } from "./ui";
 type EvaluationResult = Evaluation & { generatedAt: string };
 const key = (r: Row) => [r.id, r.scope, r.group ?? "all", r.field, r.unit].join("/");
@@ -701,6 +701,26 @@ function ExportForm({ ids, baseline, limited, stamp }: ExportProps) {
     </section>
   );
 }
+function executionRows({ studies }: Comparison) {
+  const snapshots = studies.map(({ run }) => run.snapshot);
+  const rows = [[t("Game concurrency"), ...snapshots.map(({ experiment }) => experiment.concurrency)]];
+  if (!snapshots.some(({ experiment }) => experiment.executionMode === "remote")) return rows;
+  rows.push([
+    t("Request concurrency"),
+    ...snapshots.map(({ experiment: e }) => e.executionMode === "remote" ? e.requestConcurrency ?? e.concurrency : "—"),
+  ]);
+  for (const key of ["groupA", "groupB"] as const) {
+    if (!snapshots.some((s) => s[key])) continue;
+    rows.push([
+      (key === "groupA" ? "A" : "B") + " · " + t("Deep thinking"),
+      ...snapshots.map((s) => {
+        const group = s[key];
+        return group && s.experiment.executionMode === "remote" ? thinkingSummary(group.model) : "—";
+      }),
+    ]);
+  }
+  return rows;
+}
 export function Compare({ data }: { data: Data }) {
   const ids = selection(),
     base = query().get("baseline");
@@ -799,6 +819,7 @@ export function Compare({ data }: { data: Data }) {
                     ],
                     [t("Complete pairs"), ...c.studies.map(({ result: r }) => ratio(r.quality.pairCoverage))],
                     ["A − B", ...c.studies.map(({ result: r }) => pp(r.effect?.value ?? null))],
+                    ...executionRows(c),
                     [
                       t("Requests"),
                       ...c.studies.map(({ run: r }) => r.reserved + " / " + r.snapshot.experiment.maxApiCalls),

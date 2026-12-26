@@ -198,10 +198,10 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
 }
 
 export async function executeExperiment(resolution: Resolution, sink: GameSink, control: RunControl, connection?: Connection) {
-  const { concurrency, executionMode } = resolution.snapshot.experiment;
+  const { concurrency, requestConcurrency, executionMode } = resolution.snapshot.experiment;
   if ((executionMode === "remote") !== !!connection) throw new Error("Execution mode mismatch");
   const games = planGames(resolution);
-  const queue = new ProviderQueue(concurrency);
+  const queue = new ProviderQueue(requestConcurrency ?? concurrency);
   async function worker() {
     try {
       while (!control.signal.aborted && !control.pausing()) {

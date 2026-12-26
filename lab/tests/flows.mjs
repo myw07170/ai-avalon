@@ -19,7 +19,9 @@ const models = new Set(),
   original = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   if (!String(url).startsWith("https://sandbox.invalid/")) throw Error("External HTTP disabled");
-  const { model } = JSON.parse(init.body);
+  const { model, enable_thinking, thinking_budget } = JSON.parse(init.body);
+  if (enable_thinking !== (model === "virtual-beta") ||
+      thinking_budget !== (model === "virtual-beta" ? 768 : undefined)) errors.push("thinking parameters");
   models.add(model);
   calls++;
   if (calls === 1) return new Response("{}", { status: 503 });
@@ -75,6 +77,18 @@ try {
     await field("Name").fill(model);
     await field("Preset ID").fill(model);
     await field("Model ID").fill("virtual-" + model);
+    const thinking = field("Deep thinking"), budget = field("Thinking budget (tokens)");
+    assert.equal(await thinking.isChecked(), false);
+    assert(await budget.isDisabled());
+    if (model === "beta") {
+      await thinking.check();
+      assert.equal(await budget.inputValue(), "1024");
+      await budget.fill("768");
+      await thinking.uncheck();
+      assert(await budget.isDisabled());
+      await thinking.check();
+      assert.equal(await budget.inputValue(), "768");
+    }
     await click("Save Preset");
     await page
       .getByText("virtual-" + model, { exact: true })
@@ -88,6 +102,14 @@ try {
     if (remote) {
       await field("Group A model").selectOption("alpha");
       await field("Group B model").selectOption("beta");
+      const limit = field("Request concurrency");
+      assert.equal(await field("Game concurrency").inputValue(), "1");
+      assert.equal(await limit.getAttribute("placeholder"), "Automatic · 5");
+      await field("Players").selectOption("7");
+      assert.equal(await limit.getAttribute("placeholder"), "Automatic · 7");
+      await limit.fill("3");
+      await field("Players").selectOption("5");
+      assert.equal(await limit.inputValue(), "3");
     }
     await click("Preview Plan");
     await page.locator("article.preview").first().waitFor();
@@ -95,6 +117,8 @@ try {
     await click("Start Experiment");
     const modal = page.getByRole("dialog");
     if (remote) {
+      await modal.getByText("Request concurrency", { exact: true }).waitFor();
+      assert.match(await modal.innerText(), /Deep thinking On · 768 tokens/);
       await modal.getByRole("checkbox").check();
       assert.equal(calls, 0);
     }
@@ -110,6 +134,7 @@ try {
   }
   const one = await run(/Self-play Baseline/, false);
   const two = await run(/Model Comparison Template/, true);
+  assert.equal((await get("runs/" + two)).snapshot.experiment.requestConcurrency, 3);
   assert.equal(models.size, 2);
   assert.equal((await get("runs")).total, 2);
   const summary = (await get("runs/" + two + "/evaluation")).result;
@@ -129,6 +154,8 @@ try {
   await page.getByText("virtual-alpha", { exact: true }).first().waitFor();
   await page.goto(origin + "/#compare?ids=" + one + "," + two + "&baseline=" + two);
   await page.getByText(/混合了 Mock/).waitFor();
+  await page.getByText("模型请求并发数", { exact: true }).first().waitFor();
+  await page.getByText("开启 · 768 tokens", { exact: true }).first().waitFor();
   await shot("compare-zh");
   await page.getByLabel("基准运行").selectOption(one);
   await page.reload();

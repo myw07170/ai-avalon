@@ -121,6 +121,40 @@ describe("presets and effective differences", () => {
     expect(() => resolveExperiment(builtins, { ...builtins.experiments[0], scenarioPresetId: "gone" })).toThrow("missing");
   });
 
+  it("resolves automatic request limits and compares effective thinking settings", () => {
+    const c = remoteCatalog();
+    const e = c.experiments[4]!;
+    const a = c.models[1]!, b = c.models[2]!;
+    const first = resolveExperiment(c, e).snapshot;
+    expect(first.experiment.requestConcurrency).toBe(first.scenario.playerCount);
+    expect(first.groupA.model).toMatchObject({ enableThinking: false, thinkingBudget: null });
+    expect(resolveExperiment(c,{...e,scenarioPresetId:"standard-7p-en-v1"}).snapshot.experiment.requestConcurrency).toBe(7);
+    expect(resolveExperiment(c,{...e,requestConcurrency:1}).snapshot.experiment.requestConcurrency).toBe(1);
+    expect(e.requestConcurrency).toBeUndefined();
+    expect(a.enableThinking).toBeUndefined();
+    for (const v of [0, -1, 1.5, 262145])
+      expect(() => schemas.models.parse({...a,enableThinking:true,thinkingBudget:v})).toThrow();
+    for (const v of [0, -1, 1.5, 257])
+      expect(() => schemas.experiments.parse({...e,requestConcurrency:v})).toThrow();
+    expect(() => schemas.models.parse({...c.models[0],enableThinking:true})).toThrow();
+    const harness = c.experiments[2]!;
+    harness.groupA.modelPresetId = a.id;
+    harness.groupB!.modelPresetId = b.id;
+    b.model = a.model;
+    a.thinkingBudget = 1;
+    b.thinkingBudget = 262144;
+    expect(resolveExperiment(c,harness).errors).toEqual([]);
+    const frozen = resolveExperiment(c, e).snapshot;
+    expect(JSON.stringify(schemas.models.parse(frozen.groupA.model))).toBe(JSON.stringify(frozen.groupA.model));
+    a.enableThinking = true;
+    expect(resolveExperiment(c,harness).errors.join()).toMatch(/identical model/);
+    b.enableThinking = true;
+    expect(resolveExperiment(c,harness).diff).toContainEqual(expect.objectContaining({path:"model.thinkingBudget"}));
+    expect(resolveExperiment(c,harness).errors.join()).toMatch(/identical model/);
+    b.thinkingBudget = 1;
+    expect(resolveExperiment(c,harness).errors).toEqual([]);
+  });
+
   it("blocks mismatched controls and comparisons with identical treatments", () => {
     const c = remoteCatalog();
     const model = c.experiments[4]!;

@@ -28,8 +28,11 @@ const model = z.strictObject({
   model: z.string().trim().min(1).max(200).regex(/^[\w./:@+-]+$/).refine(s => !s.includes("://"), "Enter a model ID, not a URL."),
   temperature: z.number().min(0).max(2).nullable(), maxTokens: z.int().positive().nullable(),
   timeoutMs: z.int().positive().max(2147483647), maxRetries: z.int().nonnegative().max(100),
+  enableThinking: z.boolean().optional(),
+  thinkingBudget: z.int().min(1).max(262144).nullable().optional(),
 }).refine(m => m.providerProfileId !== "mock" || (m.model === "mock" && m.temperature === null &&
-  m.maxTokens === null && m.maxRetries === 0 && m.timeoutMs === 30000), "Mock parameters are fixed.");
+  m.maxTokens === null && m.maxRetries === 0 && m.timeoutMs === 30000 &&
+  m.enableThinking === undefined && m.thinkingBudget === undefined), "Mock parameters are fixed.");
 const scenario = z.strictObject({
   ...base, playerCount: z.int().refine(isPlayablePlayerCount, "Choose 5–9 players."),
   locale: z.enum(["zh", "en"]), roles: z.array(z.enum(ROLE_ORDER)).min(5).max(9),
@@ -58,6 +61,7 @@ const experiment = z.strictObject({
   hypothesis: z.string().max(2000).optional(),
   researchQuestion: z.string().max(2000).optional(),
   expectedDifferences: z.array(z.string().max(80).regex(/^[a-zA-Z]+(?:\.[a-zA-Z]+)*$/)).max(64).optional(),
+  requestConcurrency: z.int().min(1).max(256).optional(),
 }).superRefine((e, ctx) => {
   const single = e.experimentMode === "self_play";
   if (single === !!e.groupB || single !== (e.assignmentMode === "single"))

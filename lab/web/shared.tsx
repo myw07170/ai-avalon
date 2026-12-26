@@ -107,6 +107,9 @@ export function Num({
   value,
   onChange,
   min = 1,
+  max,
+  disabled,
+  placeholder,
   step = 1,
   optional = false,
 }: {
@@ -114,6 +117,9 @@ export function Num({
   value: number | null;
   onChange: (v: number) => void;
   min?: number;
+  max?: number;
+  disabled?: boolean;
+  placeholder?: string;
   step?: number;
   optional?: boolean;
 }) {
@@ -122,9 +128,11 @@ export function Num({
       <input
         type="number"
         min={min}
+        max={max}
+        disabled={disabled}
         step={step}
         value={value === null || Number.isNaN(value) ? "" : value}
-        placeholder={optional ? t("Provider default") : t("Required")}
+        placeholder={placeholder ?? (optional ? t("Provider default") : t("Required"))}
         onChange={(e) => onChange(e.target.valueAsNumber)}
       />
     </Field>
@@ -195,12 +203,19 @@ export function Metadata({
   );
 }
 export const Json = ({ value }: { value: unknown }) => <pre>{JSON.stringify(value, null, 2)}</pre>;
-export function ModelDetails({ model }: { model: Model }) {
+export function thinkingSummary(model: Model) {
+  if (model.providerProfileId === "mock") return "—";
+  if (model.enableThinking === undefined) return t("Provider default");
+  if (!model.enableThinking) return t("Off");
+  return t("On") + " · " + (model.thinkingBudget == null ? t("Provider default") : model.thinkingBudget + " tokens");
+}
+export function ModelDetails({ model, frozen = false }: { model: Model; frozen?: boolean }) {
   if (model.providerProfileId === "mock") return <p>{t("Offline simulation · No API calls")}</p>;
   return (
     <p>
       {model.model} · {t("Temperature")} {model.temperature ?? t("default")} · {model.maxTokens ?? t("Default")}{" "}
       tokens · {model.timeoutMs} ms · {model.maxRetries} {t("retries")}
+      {" · "}{t("Deep thinking")} {frozen || model.enableThinking !== undefined ? thinkingSummary(model) : t("Off")}
     </p>
   );
 }

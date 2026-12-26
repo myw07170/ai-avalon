@@ -115,6 +115,10 @@ export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision
     },
     apiKey: connection.apiKey, baseUrl: connection.baseUrl, provider: "qwen", model: model.model,
     temperature: model.temperature, maxTokens: model.maxTokens ?? undefined, timeoutMs: model.timeoutMs,
+    extraBody: model.enableThinking === undefined ? undefined : {
+      enable_thinking: model.enableThinking,
+      ...(model.enableThinking && model.thinkingBudget != null && { thinking_budget: model.thinkingBudget }),
+    },
     signal, rng, fetchFn(url, init) {
       const request = send(url, init);
       pending.add(request);

@@ -7,7 +7,7 @@
 | 类别 | 内容 | 内置项 |
 | --- | --- | --- |
 | Provider Profile | 后端固定的凭据和服务地址映射，一个 Profile 可配多个模型 | mock、qwen-plan，均只读 |
-| Model | 引用 Provider，指定模型 ID、温度、输出上限、单次超时、重试上限 | mock-v1 |
+| Model | 引用 Provider，指定模型 ID、温度、输出上限、深度思考与预算、单次超时、重试上限 | mock-v1 |
 | Harness | 人设、个人视角、公开历史、局内记忆、反思及经验设置 | baseline-v1、context-v1、memory-v1、reflective-v1 |
 | Scenario | 人数、语言、角色池、规则及种子分配策略 | standard-5p-zh-v1 等，5、7、9 人各有中英文 |
 | Evaluation | 三个独立模块的开关 | core-eval-v1、outcome-only-v1 |
@@ -22,7 +22,9 @@
 3. 点击 New model，填写 Name、唯一 Preset ID、Provider profile（Qwen Plan）和套餐实际 Model ID。温度 0–2，留空不传。Max tokens 留空使用供应商默认值。Timeout 单位毫秒，Max retries 为首次失败后的最大重试次数（0–100）。点击 Save Preset。
 4. 再创建一项或 Copy 第一项，修改名称、Preset ID、Model ID 和所需参数。两项引用同一个 qwen-plan，切换时无需改环境文件。不要把凭据粘贴进名称、描述、模型 ID 或 JSON。
 
-Remote 使用用户填写的 Model ID，按 providerProfileId 共享并发许可，单次决策的重试沿用同一模型。每个实际请求都占用 Run 预算。Launch 前仅校验凭据与配置，无法离线确认模型授权。详见[实验运行指南](running-experiments.md)。
+Qwen 预设可选 `enableThinking` 和 `thinkingBudget`。新实验默认关闭思考，开启时预算为 1–262144 的整数，留空使用供应商默认值。关闭时保存在预设中的预算不参与对照。Mock 不接受这两个字段。
+
+Remote 使用用户填写的 Model ID，所有对局共享 `requestConcurrency` 个许可。省略时按场景人数确定，独立于游戏并发 `concurrency`。单次决策的重试沿用同一模型。每个实际请求都占用 Run 预算。Launch 前仅校验凭据与配置，无法离线确认模型授权。详见[实验运行指南](running-experiments.md)。
 
 ## 创建与管理
 

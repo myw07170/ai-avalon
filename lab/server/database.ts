@@ -57,7 +57,7 @@ CREATE INDEX events_run ON run_events(runId,id);
 CREATE TABLE run_summaries (runId TEXT PRIMARY KEY REFERENCES runs, data TEXT);
 PRAGMA user_version=1;`;
 
-const migrations = [schemaV1, `
+export const schemaV2 = `
 ALTER TABLE run_events ADD COLUMN status TEXT;
 ALTER TABLE run_events ADD COLUMN reason TEXT;
 CREATE TABLE run_segments (
@@ -91,6 +91,19 @@ CREATE INDEX pairs_pages ON pairs(runId);
 CREATE INDEX decisions_status ON decisions(gameAttemptId,status);
 CREATE INDEX calls_time ON llm_calls(startedAt,runId);
 CREATE INDEX calls_group ON llm_calls(runId,providerProfileId,requestedModel,startedAt);
+PRAGMA user_version=2;`;
+const migrations = [schemaV1, schemaV2, `
+ALTER TABLE llm_calls ADD COLUMN parseStatus TEXT;
+CREATE TABLE evaluations (
+  runId TEXT PRIMARY KEY REFERENCES runs, revision INTEGER NOT NULL, version TEXT NOT NULL,
+  status TEXT NOT NULL, data TEXT, error TEXT
+);
+CREATE TABLE evaluation_pairs (
+  runId TEXT REFERENCES evaluations ON DELETE CASCADE, seed INTEGER NOT NULL, data TEXT NOT NULL,
+  PRIMARY KEY(runId,seed)
+);
+CREATE TABLE exports (exportId TEXT PRIMARY KEY, status TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX decisions_attempt ON decisions(gameAttemptId);
 `];
 
 export const now = () => new Date().toISOString();

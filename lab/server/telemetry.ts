@@ -99,6 +99,9 @@ export class Telemetry implements GameSink {
       return true;
     });
   }
+  parsed(id:string, index:number, status:NonNullable<LlmCall["parseStatus"]>) {
+    this.db.write("UPDATE llm_calls SET parseStatus=? WHERE runId=? AND decisionId=? AND attemptIndex=?",status,this.id,id,index);
+  }
   finish(c: LlmCall) {
     this.db.write(`UPDATE llm_calls SET actualModel=?,finishedAt=?,latencyMs=?,status=?,errorCategory=?,
       inputTokens=?,outputTokens=?,totalTokens=?,totalDerived=?,usageComplete=? WHERE callId=? AND status='running'`, c.actualModel,c.finishedAt!,
@@ -140,6 +143,7 @@ export function settle(db: Database, id: string, status: Exclude<RunStatus,"plan
     const paused = status === "paused";
     // A crash between cancelling a paused run and rebuilding its summary must not leave stale results.
     db.write("DELETE FROM run_summaries WHERE runId=?",id);
+    db.write("DELETE FROM evaluations WHERE runId=?",id);
     if (!paused) {
       db.write(`UPDATE llm_calls SET status='interrupted',uncertain=1,errorCategory='unknown_outcome'
         WHERE runId=? AND status='running'`, id);

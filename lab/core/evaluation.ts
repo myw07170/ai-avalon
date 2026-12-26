@@ -35,9 +35,4 @@ export const distributionSchema = z.strictObject({ sampleSize: count, mean: meas
 export const usageSchema = z.strictObject({
   inputTokens: count.nullable(), outputTokens: count.nullable(), totalTokens: count.nullable(),
 });
-export type MetricResult = {
-  id: MetricId; group: "A" | "B" | null; sampleSize: number;
-  coverage?: Proportion; confidence95?: [number, number]; randomBaseline?: number | null;
-  data: Proportion | Record<string, Proportion> | z.infer<typeof distributionSchema> |
-    z.infer<typeof usageSchema> | { value: number | null; good: Proportion; evil: Proportion } | { value: number | null };
-};
+export type { Row as MetricResult } from "./research";

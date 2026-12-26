@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync,mkdtempSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Database,schemaV1 } from "../server/database";
+import { Database,schemaV1,schemaV2 } from "../server/database";
 import { Manager } from "../server/manager";
 import { providerContext } from "../server/providers";
 import { resolveExperiment } from "../core/resolve";
@@ -38,9 +38,13 @@ it("upgrades v1 in place without fabricating observations or changing the histor
     for(let i=0;i<2;i++){
       const m=new Manager(root,()=>builtins,providerContext(join(root,"none")));
       try {
-        expect(m.db.one("PRAGMA user_version")).toEqual({user_version:2});
+        expect(m.db.one("PRAGMA user_version")).toEqual({user_version:3});
+        expect(m.records(id,"calls").items[0]?.parseStatus).toBeNull();
         expect(m.db.all("PRAGMA foreign_key_check")).toEqual([]);
         expect(m.results(id)).toEqual({decisions:1});
+        await m.idle();
+        expect(m.research.ready(id).quality).toMatchObject({invalid:1,valid:0,unknownDecisionGroup:1});
+        expect(m.research.ready(id).metrics.find(m=>m.id==="R04")).toMatchObject({value:null,numerator:null,denominator:1,status:"unavailable"});
         expect(m.details(id).snapshot).toEqual(snapshot);
         expect(m.records(id,"decisions").items[0]).toMatchObject({preparedAt:null,batchIndex:null,commitIndex:0});
         expect(m.records(id,"telemetry").items[0]).toMatchObject({history:null,memory:null,experience:null});
@@ -52,6 +56,27 @@ it("upgrades v1 in place without fabricating observations or changing the histor
       } finally {await m.close();}
     }
   } finally {rmSync(root,{recursive:true,force:true});}
+});
+it("adds v3 to a v2 store atomically and preserves original submission relationships",()=>{
+  const {root,path,sqlite}=fixture();
+  sqlite.exec(schemaV2);
+  sqlite.exec("INSERT INTO experiments VALUES('existing','existing','now','start');CREATE TABLE evaluations(conflict TEXT)");
+  sqlite.close();
+  try{
+    expect(()=>new Database(root)).toThrow();
+    const check=new DatabaseSync(path);
+    try{
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({user_version:2});
+      expect(check.prepare("SELECT 1 FROM pragma_table_info('llm_calls') WHERE name='parseStatus'").get()).toBeUndefined();
+      check.exec("DROP TABLE evaluations");
+    }finally{check.close();}
+    const db=new Database(root);
+    try{
+      expect(db.one("PRAGMA user_version")).toEqual({user_version:3});
+      expect(db.one("SELECT experimentId FROM experiments")).toEqual({experimentId:"existing"});
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+    }finally{db.close();}
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
 it("rolls back a failed migration and refuses newer schemas",()=>{
   const {root,path,sqlite}=fixture();

@@ -34,6 +34,8 @@ Remote 使用用户填写的 Model ID，按 providerProfileId 共享并发许可
 
 ## 对照与预览
 
+Experiment Setup 的 Research question 和 Hypothesis 分别保存为可选的 researchQuestion 与 hypothesis，最多各 2000 字符。它们随 Run 快照冻结，不传入 Agent。缺失时报告标明未提供。报告语言控制内置文案，研究者填写的文本保留原文。
+
 **Harness 对抗**　打开 Reflection Comparison。A 组 H2 Memory，B 组 H3 Reflective，共享 Offline Mock。两组均开启 Persona、Perspective，使用 hybrid 历史与记忆；记忆窗口 5、近期 1500、认知 3000、总预算 4500，Experience use 和 learn 关闭。自动校验后 Config Diff 应只有 memory.reflection 从 none 变为 social_v1 的行为差异。名称、ID 和版本在下方独立列出。
 
 H0 使用 full 历史和 none 记忆，H1 使用 hybrid 历史和 none 记忆。四套均固定历史窗口 2、单条摘录 40、总摘录 3000，并对齐所有记忆预算。关闭反思时产品解析器省略 reflection，快照将其显式还原为 none。可复制 Harness 后调整参数。social_v1 只支持 structured 和 hybrid 记忆。

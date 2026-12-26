@@ -5,6 +5,7 @@ import type { Confirmation, Details, Progress, Results, RunInfo } from "../core/
 import { api, Check, errorText, Json, modeNames } from "./shared";
 
 import { Usage } from "./Usage";
+import { Compare, EvaluationPanel } from "./Research";
 
 const running = (run:RunInfo) => run.status === "running" || run.status === "planned" || run.status==="pausing";
 const date = (value:string) => new Date(value).toLocaleString();
@@ -112,6 +113,7 @@ function usePolling<T>(path:string, again:(value:T)=>boolean) {
   return {value,error};
 }
 export function RunList({recent=false}:{recent?:boolean}) {
+  const [selected,setSelected]=useState<string[]>([]);
   const [page,setPage] = useState(0);
   const {value,error} = usePolling<{runs:RunInfo[];more:boolean}>("runs?page="+page,v=>v.runs.some(running));
   const rows = value?.runs.slice(0,recent ? 3 : 20);
@@ -126,13 +128,19 @@ export function RunList({recent=false}:{recent?:boolean}) {
         <div>{run.executionMode === "remote" ? "Remote · " : ""}{run.models.join(" / ")}
           <small>{run.completed} / {run.gameCount} games · {duration(run.elapsedMs)}</small></div>
         <Badge run={run}/>
-        {!recent && !running(run) && <Launch intent={{operation:"rerun",sourceId:run.runId}}/>}
+        {!recent && !running(run) && <span className="row">
+          <label className="check"><input type="checkbox" aria-label={"Compare "+run.runId.slice(0,8)}
+            checked={selected.includes(run.runId)} disabled={selected.length>=4&&!selected.includes(run.runId)}
+            onChange={e=>setSelected(e.target.checked?[...selected,run.runId]:selected.filter(id=>id!==run.runId))}/>
+            {run.runId.slice(0,8)}</label>
+          <Launch intent={{operation:"rerun",sourceId:run.runId}}/></span>}
       </div>)}
       {!recent && (page>0 || value?.more) && <div className="row end">
         <button disabled={!page} onClick={()=>setPage(page-1)}>Previous</button>
         <span>Page {page+1}</span><button disabled={!value?.more} onClick={()=>setPage(page+1)}>Next</button>
       </div>}
     </section>
+    {!recent && selected.length>0 && <Compare key={selected.join()} ids={selected} clear={()=>setSelected([])}/>}
     {!recent && <Usage revision={rows?.map(r=>r.runId+r.status).join() ?? ""}/>}
   </>;
 }
@@ -240,6 +248,7 @@ function Monitor({id,reload}:{id:string;reload:()=>void}) {
         {p.executionMode === "mock" && <Offline/>}
       </section>
       {result && run && <Summary run={run} result={result}/>}
+      {finished && <EvaluationPanel key={id+p.status} id={id}/>}
       <section className="panel"><h2>Recent events</h2>
         {p.events.map((e,i)=><p key={i}><code>{new Date(e.time).toLocaleTimeString()}</code>　{e.message}</p>)}
         {run && <details><summary>Run configuration</summary>

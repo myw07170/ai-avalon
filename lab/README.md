@@ -6,6 +6,14 @@
 
 [配置操作手册](../docs/lab/presets.md) · [评价规范](../docs/lab/evaluation.md) · [数据契约](../docs/lab/data-model.md)
 
+## 评价与研究导出
+
+在 Experiment Setup 可填写 Research question 和 Hypothesis。每次运行冻结当前配置。完成、暂停、失败、取消或中断后，Runs → Evaluation 自动显示适用指标、置信区间和数据质量。Recalculate 读取原始记录重算，不发出模型请求。若要比较，进入 Runs 勾选 2–4 个 Run，指定 Baseline run 后点击 Compare runs。
+
+在 Research export 选择格式。HTML 和 Markdown 可单独选择报告语言。Complete package 同时生成中英文报告、CSV、JSONL 和 Node.js 24 独立复算工具。点击 Generate export 后下载，或打开仓库根目录 `lab-data/exports/<exportId>/`。数据包含真实角色分配，仅供可信研究者本地使用。
+
+解压 ZIP，在该目录执行 `node recalculate.mjs records.jsonl`，无需 Lab、数据库或网络。核对规则、文件字典和接口见[报告与复算](../docs/lab/exports.md)和[Phase 4B API 指南](../docs/lab/evaluation-api.md)。
+
 ## Windows PowerShell
 
 使用 Node.js 24 和项目固定的 pnpm 11.2.2。安装 Node 自带的 Corepack 后，如尚未启用 pnpm 可先执行 `corepack enable`。
@@ -40,13 +48,13 @@ pnpm dev
 
 可选浏览器回归复用仓库现有 Playwright，在已安装根依赖和匹配 Chromium 的环境执行 `pnpm.cmd --dir lab run test:browser`。使用本地 5187 和 5188 端口、独立临时目录和虚拟凭据，覆盖强制中断、预算恢复及真实 Mock 批量运行。若缺少浏览器，可从根目录执行 `pnpm.cmd exec playwright install chromium`。
 
-在已安装依赖的根目录运行 `pnpm.cmd --dir lab run test:stress`，使用 5189 端口和临时数据库，执行 100 种子、200 局 Mock，校验配对、分页、观测完整性和外键。浏览器及压力测试均不需要真实凭据。
+在已安装依赖的根目录运行 `pnpm.cmd --dir lab run test:stress`，使用 5189 端口和临时数据库，执行 100 种子、200 局 Mock 及一次独立自对弈，校验配对、分页、观测、外键、研究包和跨 Run 离线复算。解压使用 Windows 自带 tar.exe，其他平台使用 unzip。追加 `--keep-export` 可保留该轮 200 局的完整样包。浏览器及压力测试均不需要真实凭据。
 
 ## 运行管理
 
 进入 Runs 的单次运行，点击 Pause 后停止开新局。等待 pausing 变为 paused 再关闭服务。在途游戏仍可能消耗请求。暂停后可执行其他实验。Resume 使用原配置和剩余预算，Remote 需要重新授权。Cancel Run 终止运行。Run Again 按原快照从头开始，另计一次运行。
 
-Runs → Experiment Usage 按实验列出运行次数、种子、局数和用量，点实验查看各次 Run，再点 Run 查看 Provider 和模型。日期仅作筛选。SQLite v1 在启动时自动迁移到 v2，建议首次升级前停服备份整个 `lab-data/runs/`。旧记录没有的新观测保持未知。原始记录的分页接口和统计口径见[数据契约](../docs/lab/data-model.md)。
+Runs → Experiment Usage 按实验列出运行次数、种子、局数和用量，点实验查看各次 Run，再点 Run 查看 Provider 和模型。日期仅作筛选。SQLite v1/v2 在启动时自动迁移到 v3，建议首次升级前停服备份整个 `lab-data/runs/`。旧记录没有的新观测保持未知。原始记录的分页接口和统计口径见[数据契约](../docs/lab/data-model.md)。
 
 ## 本地配置
 

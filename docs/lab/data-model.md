@@ -1,4 +1,4 @@
-# 实验原始数据与查询契约 v2
+# 实验原始数据与查询契约 v3
 
 [配置与解析](presets.md) · [评价口径](evaluation.md) · [运行指南](running-experiments.md)
 
@@ -6,7 +6,7 @@
 
 ## 版本与关联
 
-[数据库定义](../../lab/server/database.ts) 按 `PRAGMA user_version` 顺序执行 v1、v2 迁移。持有独占锁后，在同一个事务内建表、建索引、更新版本。失败回滚，遇到更高版本拒绝启动。升级前可停服备份整个 runs 目录。降级需还原备份。迁移只从已有尝试关系填入分页索引所需的 ownerRunId，不重跑旧实验、不补造观测、不覆盖历史摘要。新 Run 记录版本为 2，冻结快照的 schemaVersion 仍为 1，Preset 版本独立。
+[数据库定义](../../lab/server/database.ts) 按 `PRAGMA user_version` 顺序执行 v1、v2、v3 迁移。持有独占锁后，在同一个事务内建表、建索引、更新版本。失败回滚，遇到更高版本拒绝启动。升级前可停服备份整个 runs 目录。降级需还原备份。v2 补齐分页索引所需的 ownerRunId，v3 保留旧摘要、快照及原始数据，旧请求的 parseStatus 为空。新 Run 记录版本为 3，冻结快照为 1，Preset 版本独立。评价结果与研究数据分别采用 schemaVersion 1，计算规则版本为 4a.1。
 
 [记录类型](../../lab/core/records.ts) 和 [运行类型](../../lab/core/runs.ts) 是 Phase 4A 的读取入口。
 
@@ -21,6 +21,9 @@
 | harness_observations | 每个新决策最多一条，按 decisionId 关联。ObservationRecord 含 history、memory、experience。reflection 是 memory 的可选成员 |
 | llm_calls | 每次预算占用生成独立 callId。CallRecord 按 (decisionId,attemptIndex) 唯一，关联 runId。该 attemptIndex 表示同一决策的请求序号 |
 | run_summaries | 可重建的基础摘要，与原始记录分离。暂停和中断时为阶段性结果，Resume 时删除并在下次结算重建 |
+| evaluations | 每个 runId 当前的 revision、version、status、error 和结果 JSON。revision 是对应 Run 的最新事件 ID，缺少事件时为 0 |
+| evaluation_pairs | 主键 (runId, seed)，检查原因、受影响局号及配对结果。父评价删除时级联删除 |
+| exports | exportId、status 和可下载文件清单。实际文件位于 exports 子目录。已发布文件保留生成时的 Run 修订 |
 
 playerId、missionIndex、proposalAttempt、批次、提交和尝试序号从 0 开始。展示 seat 和进度 gameNumber 从 1 开始。时间戳使用 UTC ISO，耗时使用单调时钟毫秒。预览和执行的随机流方案为 mulberry32/isolated-turn-v1。
 
@@ -77,4 +80,5 @@ for (const games of manager.batches(runId, "games", { limit: 100 })) {
 - 每个已占用请求一行。reserved 包括失败、取消、重试和未知请求，calls 排除 uncertain，inFlight 单列。重试是非未知请求中 attemptIndex 大于 0 的次数。extraAttemptReservations 是重跑尝试占用的额度，v1 缺少尝试序号时无法归属。
 - 收到含消息内容的成功 HTTP 响应表示传输完成。模型动作格式问题、兜底及救援在决策层判断。failures 包含 timeout，timedOut 为其子集。进程死亡遗留的 running 请求变为 interrupted 且 uncertain 为真，保留原占用，不能假定免费。
 - 已知 Token 分别求和，全部缺失为 null。输入与输出都有值时可推导缺失总量，标记 totalDerived。usageComplete 表示三个字段均可用。覆盖率分子为 inputKnown、outputKnown、totalKnown 或 completeKnown，分母为 reserved。零分母显示 N/A。Mock 请求为 0。
-- 对抗评价仅使用两局均有效且满足开局一致和阵营交换的完整配对。全部有效局另列。资源应涵盖所有尝试，动作统计按提交口径计算。指标分母和异常规则见[评价规范](evaluation.md)。本阶段不计算金额或生成研究报告。
+- 请求 parseStatus 为 valid、invalid_json、invalid_action 或 null。completed 只代表传输及消息结构成功。模型动作解析成功后仍可能触发 rescue。旧版、传输失败或解析前中断的请求不推断解析结果。
+- 对抗评价只用完整交换配对。全部有效局另列。累计资源涵盖所有尝试。旧摘要按已提交动作计算，正式可靠性按实际响应与校验事件计算。详见[评价规范](evaluation.md)、[接口](evaluation-api.md)和[数据字典](exports.md)。

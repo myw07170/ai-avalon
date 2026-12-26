@@ -61,6 +61,18 @@ if (process.send) {
     assert.equal(progress.reserved,1);
     assert.equal(progress.uncertain,1);
     assert.equal(progress.calls,0);
+    async function evaluation(){
+      for(let i=0;i<100;i++){
+        const job=await request(path+"/evaluation");
+        if(job.status==="ready")return job.result;
+        assert.notEqual(job.status,"failed");
+        await pause(25);
+      }
+      throw Error("Evaluation timed out");
+    }
+    const first=await evaluation();
+    assert.equal(first.observations[0].resources.interrupted.uncertain,1);
+    assert.equal(first.metrics.find(m=>m.id==="R03").denominator,0);
     const interrupted=(await request(path+"/attempts")).items[0];
     assert.equal(interrupted.status,"interrupted");
     assert.equal(interrupted.attemptIndex,0);
@@ -97,6 +109,12 @@ if (process.send) {
     assert.equal(usage.extraAttemptReservations,1);
     assert.equal(usage.reserved,2);
     assert.equal(usage.uncertain,1);
+    const final=await evaluation();
+    assert(final.revision>first.revision);
+    assert.equal(final.observations[0].resources.all.calls,1);
+    assert.equal(final.observations[0].resources.all.uncertain,1);
+    assert.equal(final.quality.replayed,1);
+    assert.equal(calls,1);
     console.log("Forced restart · uncertain reservation retained · explicit resume · budget enforced");
   } finally {
     if (child.exitCode===null && child.signalCode===null) child.kill("SIGKILL");

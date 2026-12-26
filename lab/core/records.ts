@@ -21,7 +21,7 @@ export interface ExperimentRecord {
   experimentId: string; name: string; createdAt: string; source: string;
 }
 export interface RunRecord {
-  experimentId: string; runId: string; schemaVersion: 1 | 2; status: RunStatus;
+  experimentId: string; runId: string; schemaVersion: 1 | 2 | 3; status: RunStatus;
   createdAt: string; startedAt: string | null; finishedAt: string | null;
   gitCommit: string | null; dirty:boolean|null; build:string; rng:string;
   snapshot:Snapshot; sourceId:string|null; elapsedMs:number; reason:string|null;
@@ -56,6 +56,7 @@ export interface LabDecision extends Pick<DecisionRecord, "playerId" | "kind" | 
   maxRetries: number; attempts: number | null; latencyMs: number | null;
 }
 export const callSchema = z.strictObject({
+  parseStatus: z.enum(["valid","invalid_json","invalid_action"]).nullable().optional(),
   startedAt: z.string().optional(), finishedAt: z.string().nullable().optional(),
   usageComplete: z.boolean().nullable().optional(), totalDerived: z.boolean().nullable().optional(), uncertain: z.boolean().optional(),
   callId: z.string().min(1), decisionId: z.string().min(1), providerProfileId: z.string().min(1),

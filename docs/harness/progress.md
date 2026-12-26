@@ -1,5 +1,7 @@
 # Harness 开发进度
 
+Lab Phase 4A 已加入可选的逐次解析状态观测。正式产品默认不注册。Lab 使用模拟 Provider 验证错误分类、合法性救援和隐私隔离。评价及导出进度见 [Lab 验收记录](../lab/progress.md)。
+
 ## Phase 1 · 配置基础已完成
 
 已实现严格校验、只读默认配置、本局与单座位覆盖。Persona 和 Perspective 默认都开启。Orchestrator 只发送当前座位配置，Mock 和服务端使用同一份开关定义。配置不进入游戏引擎。

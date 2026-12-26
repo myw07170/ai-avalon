@@ -69,6 +69,14 @@ it("checks paired openings, game concurrency, idempotency and rerun after deleti
   }
   expect(peak).toBe(2);
   expect(manager.get(id)).toMatchObject({status:"completed",completed:4,completedPairs:2});
+  await manager.idle();
+  expect(manager.research.job(id).status).toBe("ready");
+  const firstEval=manager.research.ready(id);
+  expect(firstEval.quality).toMatchObject({paired:2,valid:4});
+  manager.research.schedule(id);
+  await manager.idle();
+  expect(manager.research.ready(id)).toEqual({...firstEval,generatedAt:expect.any(String)});
+  expect(manager.research.pairs(id,{limit:1}).nextCursor).toBe(1);
   for (const p of preview) {
     const seats = manager.db.all("SELECT * FROM players WHERE runId=? AND gameId=? ORDER BY playerId",id,p.gameId);
     expect(seats).toMatchObject(p.seats.map(s => ({role:s.role,playerId:s.playerId,personaId:s.personaId,
@@ -101,6 +109,7 @@ it("resumes only interrupted and unstarted games, preserving prior attempts", as
   await manager.close();
   manager = open();
   expect(manager.get(id)).toMatchObject({status:"interrupted",completed:1});
+  expect(manager.research.ready(id).quality).toMatchObject({valid:1,paired:0});
   const token = manager.prepare({operation:"resume",sourceId:id}).token;
   manager.launch({token,acceptCharges:false},"resume",id);
   await manager.idle();
@@ -158,6 +167,10 @@ it("counts retries and concurrent calls at a loopback provider without leaking e
     expect(p).toMatchObject({calls:7,reserved:7,reason:"budget_exhausted",status:"failed",completedPairs:0});
     expect(p.retries).toBeGreaterThan(0);
     expect(p.total).toBe(5*p.totalKnown);
+    const parsed=manager.records(id,"calls").items;
+    expect(parsed.filter(c=>c.status==="failed").map(c=>c.parseStatus)).toEqual([null,null]);
+    // Budget cancellation can arrive between consuming the body and parsing the action.
+    expect(parsed.filter(c=>c.parseStatus==="invalid_json").length).toBeGreaterThan(0);
     expect(manager.results(id).uncommitted).toBeGreaterThan(0);
     expect(JSON.stringify([p,manager.details(id),manager.results(id)])).not.toContain(secret);
     await manager.close();
@@ -180,7 +193,9 @@ it("keeps a valid unpaired game after a single failure, records fallback and par
   expect(r.all.games).toBe(1);
   expect(r.paired?.games).toBe(0);
   expect(r.fallback).toBeGreaterThan(0);
+  expect(manager.records(id,"calls").items.filter(c=>c.status==="completed").every(c=>c.parseStatus==="invalid_json")).toBe(true);
   expect(r.pairs?.incomplete).toBe(1);
+  expect(manager.research.ready(id).quality).toMatchObject({valid:1,paired:0});
   expect(r.issues.some(i => i.reason==="http_401")).toBe(true);
 },30000);
 it("cancels pending requests without dispatching further calls",async () => {
@@ -192,6 +207,7 @@ it("cancels pending requests without dispatching further calls",async () => {
   await manager.idle();
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(manager.progress(id)).toMatchObject({status:"cancelled",calls:2,cancelled:2});
+  expect(manager.research.ready(id).observations[0]!.resources.cancelled.calls).toBe(2);
 });
 it("routes every paid decision by seat, rescues invalid teams, and excludes echoed private data",async () => {
   const e = remote();
@@ -214,6 +230,17 @@ it("routes every paid decision by seat, rescues invalid teams, and excludes echo
   const r = manager.results(id);
   expect(r.all.games).toBe(2);
   expect(r.rescue).toBeGreaterThan(0);
+  expect(manager.research.ready(id).metrics.find(m=>m.id==="R05")?.value).toBeGreaterThan(0);
+  const job=manager.exports.create({format:"csv",runIds:[id],baselineRunId:id});
+  await manager.exports.idle();
+  const exported=manager.exports.get(job.exportId);
+  expect(exported.status).toBe("ready");
+  for(const file of exported.files){
+    const content=readFileSync(join(root,"exports",job.exportId,file.name),"utf8");
+    expect(content).not.toContain(secret);
+    expect(content).not.toContain("private-chain-marker");
+    expect(content).not.toContain("committedAction");
+  }
   expect(r.resources.total).toBe(20*r.resources.calls);
   expect(scalar(`SELECT count(*) AS n FROM llm_calls c JOIN decisions d USING(decisionId)
     JOIN game_attempts a USING(gameAttemptId) JOIN players p ON p.runId=a.runId
@@ -229,6 +256,7 @@ it("runs Model vs Model in offline mode without resolving provider credentials",
   const id = launch({...remote(), executionMode:"mock"});
   await manager.idle();
   expect(manager.progress(id)).toMatchObject({completed:2,completedPairs:1,calls:0,status:"completed"});
+  expect(manager.research.ready(id).effect).toMatchObject({sampleSize:1,confidence95:null});
 });
 it("records timeouts and never retries beyond the model setting",async () => {
   const e = remote();
@@ -268,6 +296,7 @@ it("drains concurrent games, releases ownership, reopens paused and resumes exac
   await manager.idle();
   const p=manager.progress(id);
   expect(p).toMatchObject({status:"paused",prepared:8,running:0,completed:2,waiting:6,etaMs:null,completedPairs:1});
+  expect(manager.research.ready(id).quality).toMatchObject({started:2,paired:1,notStarted:6});
   expect(manager.records(id,"attempts").items).toHaveLength(2);
   launch(mock());
   await manager.idle();

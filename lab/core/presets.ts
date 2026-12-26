@@ -56,6 +56,7 @@ const experiment = z.strictObject({
   seedStart: seed, seedCount: z.int().positive(), executionMode: z.enum(["mock", "remote"]),
   concurrency: z.int().positive(), maxApiCalls: z.int().positive(),
   hypothesis: z.string().max(2000).optional(),
+  researchQuestion: z.string().max(2000).optional(),
   expectedDifferences: z.array(z.string().max(80).regex(/^[a-zA-Z]+(?:\.[a-zA-Z]+)*$/)).max(64).optional(),
 }).superRefine((e, ctx) => {
   const single = e.experimentMode === "self_play";

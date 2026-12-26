@@ -10,6 +10,8 @@ import type { Connection } from "../runner/remote";
 import { providerContext } from "./providers";
 import { Database, now } from "./database";
 import { Reports } from "./results";
+import { Research } from "./research";
+import { Exports } from "./exports";
 import { Telemetry, settle, OpeningMismatch } from "./telemetry";
 
 type Provider = ReturnType<typeof providerContext>;
@@ -33,11 +35,14 @@ const build = createHash("sha256").update(readFileSync(new URL(import.meta.url))
 type Active = { id:string; pausing:boolean; controller:AbortController; done:Promise<void>; elapsed:()=>number };
 
 export class Manager extends Reports {
+  readonly research=new Research(this);
+  readonly exports:Exports;
   private active?: Active;
   private closing = false;
   private prepared = new Map<string, {input: Request; fingerprint:string; expires:number}>();
   constructor(root:string, private catalog:()=>Catalog, private provider:Provider, private transport?:Connection["transport"]) {
     super(new Database(root));
+    this.exports=new Exports(root,this.research,provider.assertSafe);
     for (const row of this.db.all<{runId:string;reason:string|null;elapsedMs:number}>(
       "SELECT runId,reason,elapsedMs FROM runs WHERE status IN ('planned','running','pausing')")) {
       const run = this.get(row.runId);
@@ -48,6 +53,11 @@ export class Manager extends Reports {
     }
     for (const row of this.db.all<{runId:string}>("SELECT runId FROM runs WHERE runId NOT IN (SELECT runId FROM run_summaries)"))
       this.summarize(row.runId);
+    this.research.recover();
+  }
+  private autoEvaluate(id:string) {
+    try { this.research.schedule(id); }
+    catch { console.error("Unable to schedule evaluation. Recalculate after checking storage."); }
   }
   private resolve(input:Request) {
     let resolution: Resolution;
@@ -121,11 +131,12 @@ export class Manager extends Reports {
         this.db.write("INSERT OR IGNORE INTO experiments VALUES(?,?,?,?)",e.id,e.name,time,operation);
         this.db.write(`INSERT INTO runs(runId,experimentId,snapshot,gitCommit,dirty,build,schemaVersion,rng,sourceId,
           name,executionMode,experimentMode,models,gameCount,pairCount,concurrency,maxApiCalls,status,createdAt)
-          VALUES(?,?,?,?,?,?,2,'mulberry32/isolated-turn-v1',?,?,?,?,?,?,?,?,?,'planned',?)`,
+          VALUES(?,?,?,?,?,?,3,'mulberry32/isolated-turn-v1',?,?,?,?,?,?,?,?,?,'planned',?)`,
           id,e.id,JSON.stringify(snapshot),git("rev-parse","HEAD"),dirty === null ? null : Number(!!dirty),build,
           sourceId ?? null,e.name,e.executionMode,e.experimentMode,JSON.stringify(models),gameCount,pairCount,e.concurrency,e.maxApiCalls,time);
       } else {
         this.db.write("DELETE FROM run_summaries WHERE runId=?",id);
+        this.db.write("DELETE FROM evaluations WHERE runId=?",id);
         this.db.write("UPDATE runs SET status='planned',reason=NULL WHERE runId=?",id);
       }
       this.db.write("INSERT INTO submissions VALUES(?,?,?,?)",token,operation,sourceId ?? null,id);
@@ -137,7 +148,7 @@ export class Manager extends Reports {
     const active: Active = { id, pausing:false, controller:new AbortController(),done:Promise.resolve(),
       elapsed:()=> previousMs + Math.round(performance.now()-start) };
     this.active = active;
-    active.done = this.run(active,resolution,connection).finally(() => { this.active = undefined; });
+    active.done = this.run(active,resolution,connection).finally(() => { this.active = undefined; this.autoEvaluate(id); });
     return this.get(id);
   }
   private stop(active:Active,reason:string) {
@@ -205,16 +216,18 @@ export class Manager extends Reports {
       if (run.status==="paused") {
         settle(this.db,id,"cancelled","user_cancelled",run.elapsedMs);
         this.summarize(id);
+        this.autoEvaluate(id);
       }
     }
     return this.get(id);
   }
-  async idle() { await this.active?.done; }
+  async idle() { await this.active?.done; await this.research.idle(); }
   async close() {
     if (this.closing) return;
     this.closing = true;
     if (this.active) this.stop(this.active,"interrupted");
     await this.idle();
+    await this.exports.idle();
     this.db.close();
   }
 }

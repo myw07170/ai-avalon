@@ -24,7 +24,7 @@
 | 3B · Preset Manager & Configuration UI | 已完成 | [Provider 与五类 Preset](presets.md)、本地配置台、校验、快照、差异和按座位预览 |
 | 3C · Headless Experiment Runner | 已完成 | 三种模式、Mock / Remote、配对、并发、预算、暂停排空、取消、按局恢复和历史重跑 |
 | 3D · Telemetry & Storage | 已完成 | SQLite v2、执行时间段、尝试、逐决策与请求观测、Harness 统计、分页读取及实验用量。跨局经验关闭，不计算金额 |
-| 4A · Evaluation Engine | 统计分析 | Game Performance、Reliability、Efficiency 的聚合、配对分析、置信区间及报告 |
+| 4A · Evaluation Engine | 已实现 | 16 项评价、配对分析、置信区间、质量与 Harness 摘要、[比较 API](evaluation-api.md)、[双语报告与独立复算](exports.md) |
 | 4B · Local Lab UI | 运行控制和基础结果已实现 | 后续完成双语界面、结果可视化、跨实验对比、Game Inspector 及最终验收 |
 | 4C · Advanced Evaluation | 可选方向 | 认知、二阶认知与复杂记忆评价 |
 | 5 · Research Experiments | 研究与报告 | 控制变量实验、消融、模型对比、统计分析和研究报告 |

@@ -6,6 +6,9 @@ import { categories, idSchema } from "../core/presets";
 import { InvalidConfig, resolveExperiment } from "../core/resolve";
 import { previewPlan } from "../core/plan";
 import { metrics } from "../core/evaluation";
+import { registry } from "../core/research";
+import { compareSchema } from "../core/comparison";
+import { pipeline } from "node:stream/promises";
 import { maxBytes, PresetStore } from "./store";
 import { providerContext } from "./providers";
 import type { RecordKind } from "../core/records";
@@ -41,7 +44,7 @@ export function createApi({ root, envFile, port }: ApiOptions) {
   const store = new PresetStore(root, assertSafe);
   let manager: Manager | undefined;
   const runs = () => manager ??= new Manager(root, () => store.read().catalog, provider);
-  const library = () => ({ ...store.read(), providers: statuses, roleOptions, metrics });
+  const library = () => ({ ...store.read(), providers: statuses, roleOptions, metrics, metricDefinitions:registry });
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     function send(code: number, body: unknown) {
       const content = JSON.stringify(body);
@@ -56,6 +59,39 @@ export function createApi({ root, envFile, port }: ApiOptions) {
       return send(403, { error: "Local Lab requests only." });
     try {
       const path = req.url;
+      if(method==="POST"&&(path==="/evaluations/compare"||path==="/exports")){
+        const body=await json(req);
+        assertSafe(body);
+        if(path==="/exports")return send(202,runs().exports.create(body));
+        const {runIds,baselineRunId}=compareSchema.parse(body);
+        return send(200,runs().exports.compare(runIds,baselineRunId));
+      }
+      const download=/^\/exports\/([a-f0-9-]{36})(?:\/files\/([a-f0-9-]{36}))?$/.exec(path??"");
+      if(method==="GET"&&download){
+        const id=z.uuid().parse(download[1]);
+        if(!download[2])return send(200,runs().exports.get(id));
+        const {file,stream}=await runs().exports.file(id,z.uuid().parse(download[2]));
+        res.writeHead(200,{"Content-Type":"application/octet-stream","Content-Length":file.bytes,
+          "Content-Disposition":'attachment; filename="'+file.name+'"',"Cache-Control":"no-store",
+          "X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"});
+        await pipeline(stream,res).catch(()=>res.destroy());
+        return;
+      }
+      const evaluation=/^\/runs\/([0-9a-f-]{36})\/evaluation(?:\/(quality|observations|pairs|recalculate))?(?:\?([^?]*))?$/.exec(path??"");
+      if(evaluation){
+        const id=z.uuid().parse(evaluation[1]), action=evaluation[2], service=runs().research;
+        if(action!=="pairs"&&evaluation[3])throw new InvalidConfig("Unexpected query.");
+        if(method==="POST"&&action==="recalculate"){
+          z.strictObject({}).parse(await json(req));
+          return send(202,service.schedule(id));
+        }
+        if(method==="GET"){
+          if(!action)return send(200,service.job(id));
+          if(action==="pairs")return send(200,service.pairs(id,Object.fromEntries(new URLSearchParams(evaluation[3]))));
+          if(action==="quality"||action==="observations")return send(200,service.ready(id)[action]);
+        }
+        return send(405,{error:"Unsupported method."});
+      }
       if (method==="GET" && path && (path.startsWith("/runs/") || path.startsWith("/usage"))) {
         const [pathname,search]=path.split("?",2);
         const params=Object.fromEntries(new URLSearchParams(search));

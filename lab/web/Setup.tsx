@@ -226,6 +226,7 @@ export function Setup({ initial, remember, resumed, keep, data, refresh, notify 
       </div>
       {original.id && <Text label="Preset ID" value={draft.id} disabled onChange={()=>{}}/>}
       <Text label="Description" value={draft.description} onChange={description => patch({description})} />
+      <Text label="Research question" value={draft.researchQuestion ?? ""} onChange={researchQuestion => patch({ researchQuestion })} />
       <Text label="Hypothesis" value={draft.hypothesis ?? ""} onChange={hypothesis => patch({ hypothesis })} />
       {draft.groupB && <Field label="Expected differences · comma-separated field paths">
         <input value={paths} onChange={e => {

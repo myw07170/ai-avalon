@@ -25,6 +25,8 @@ Lab 使用 `harnessByPlayer` 和 `clientForTurn`，在 [AiClient](../../src/lib/
 
 ## 一次决策怎样完成
 
+Lab 的远程适配器可注册 `onPayloadParsed(attemptIndex, status)`，仅接收从 0 开始的请求序号与动作解析枚举。回调发生在动作载荷校验后、可选增量校验前。网络失败和响应包结构错误不触发此回调。产品不注册回调，决策、重试和动作合法性逻辑保持原样。详见 [Lab 数据契约](../lab/data-model.md)。
+
 1. [产品驱动](../../src/store/game.ts) 持有对局、随机流、暂停和存档状态，选择 Mock 或 Remote 客户端。新局按 `PRODUCTION_HARNESS` 固定各座位[公开历史](./history.md)和记忆配置，分别使用 `hybrid` 和 `reflective_hybrid`。登录账号的 Remote 局还会冻结本局的经验库。
 2. [Orchestrator](../../src/lib/ai/orchestrator.ts) 在 `runGame` 开始时固定显式配置。引擎提供待行动座位、合法动作和各自的 `PlayerView`。并发玩家基于同一批次的初始状态做决定，看不到未结算票型。只有一个可枚举合法动作时仍自动提交。
 3. `takeTurn` 为 AI 构造请求，附上本人视图、本人静态人设、合法动作、决策类型、重试上限、语言和可选的本座位配置。[AI 请求类型](../../src/lib/ai/decision.ts) 扩展引擎已有的基础请求。引擎无需导入 Harness，客户端也拿不到整桌配置表。

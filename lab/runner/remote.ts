@@ -11,6 +11,7 @@ export interface Connection {
 export interface CallSink {
   reserve(decision: TrackedDecision, call: LlmCall): boolean;
   finish(call: LlmCall): void;
+  parsed(decisionId:string, attemptIndex:number, status:NonNullable<LlmCall["parseStatus"]>):void;
 }
 
 // Acquire before creating the provider timeout. A permit spans sequential retries.
@@ -108,6 +109,10 @@ export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision
     }
   }
   return createAiClient({
+    onPayloadParsed(index,status) {
+      try { sink.parsed(decision.decisionId,index,status); }
+      catch (error) { stop("storage_error"); throw error; }
+    },
     apiKey: connection.apiKey, baseUrl: connection.baseUrl, provider: "qwen", model: model.model,
     temperature: model.temperature, maxTokens: model.maxTokens ?? undefined, timeoutMs: model.timeoutMs,
     signal, rng, fetchFn(url, init) {

@@ -31,6 +31,8 @@ export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 export interface ProviderUsage {input:number;output:number}
 export interface LlmProviderConfig {
   onUsage?: (usage:ProviderUsage)=>void;
+  /** Optional transport diagnostics. Never expose message content to observers. */
+  onPayloadParsed?: (attemptIndex: number, status: "valid" | "invalid_json" | "invalid_action") => void;
   provider: string;
   apiKey: string;
   baseUrl: string;
@@ -576,6 +578,7 @@ export function createAiClient(config: LlmProviderConfig): AiClient {
             ? { success: false as const, error: copy.noJsonObject }
             : safeParseAiPayload(req.kind, normalizeAiSeatNumbers(req.kind, parsed));
 
+        config.onPayloadParsed?.(attempt, result.success ? "valid" : parsed === undefined ? "invalid_json" : "invalid_action");
         if (result.success) {
           const decision: AiDecisionResult<K> = { payload: result.data, fallback: false, debug: { prompt, raw, attempts } };
           // A bad optional delta must never send a valid action through the retry loop.

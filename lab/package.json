@@ -4,10 +4,11 @@
   "type": "module",
   "packageManager": "pnpm@11.2.2",
   "scripts": {
-    "dev": "vite build --config vite.server.config.ts && node .cache/api/start.mjs",
+    "dev": "pnpm run build:server && node .cache/api/start.mjs",
+    "build:server": "vite build --config vite.server.config.ts && vite build --config vite.server.config.ts --mode offline",
     "test:stress": "pnpm run build && node tests/stress.mjs",
     "test:browser": "pnpm run build && node tests/recovery.mjs && node tests/browser.mjs",
-    "build": "vite build --config vite.server.config.ts && vite build",
+    "build": "pnpm run build:server && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "smoke": "vitest run tests/smoke.test.ts"
@@ -15,12 +16,14 @@
   "dependencies": {
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "yazl": "3.3.1",
     "zod": "4.4.3"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.5",
+    "@types/yazl": "^3.3.1",
     "typescript": "5.9.3",
     "vite": "8.2.2",
     "vitest": "4.1.11"

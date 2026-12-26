@@ -27,7 +27,7 @@ export class Reports extends Queries {
   }
   details(id: string): Details {
     const run = this.get(id);
-    const row = this.db.one<{snapshot:string; gitCommit:string|null; dirty:number|null; build:string; schemaVersion:1|2; rng:string; reserved:number}>(
+    const row = this.db.one<{snapshot:string; gitCommit:string|null; dirty:number|null; build:string; schemaVersion:1|2|3; rng:string; reserved:number}>(
       "SELECT snapshot,schemaVersion,rng,gitCommit,dirty,build,reserved FROM runs WHERE runId=?", id)!;
     return { ...run, ...row, snapshot: JSON.parse(row.snapshot), dirty: row.dirty === null ? null : !!row.dirty };
   }

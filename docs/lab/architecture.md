@@ -56,6 +56,13 @@ SQLite v2 以事务迁移 v1。History 先于客户端调用分配决策 ID，Me
 
 Runs 的 Experiment Usage 通过 GET /api/usage 从本地请求记录汇总，按实验进入 Run，再按 Provider 和模型细分。日期只用于筛选。实验原始数据、数据库及导出默认留在忽略目录 lab-data/。配置样例、研究文档和审核过的脱敏样例可在数据目录以外单独提交。
 
+## Phase 4A 自动评价与研究导出
+
+1. Manager 在启动恢复、运行结算及暂停后取消时调度 Research。服务仍独占 SQLite。以 Run 最新事件序号作为原始记录修订标识，Resume 和结算事务删除过期评价及其配对判定。失败任务保留可重试状态，服务重启重新排队未完成任务。
+2. [数据适配器](../../lab/server/research.ts)按种子、游戏、尝试和决策游标读取。关联字段由关系表提供，JSON 字段先经 Zod 白名单投影。仅保留结算结果、请求元数据、计数和枚举。发送完成后由共享客户端的可选 onPayloadParsed 回调记录解析状态，产品路径不传该回调。
+3. [计算核心](../../lab/core/engine.ts)接收异步记录流，维护当前游戏和配对、统计计数、完整配对效应及精确分位数需要的数值序列。无需装载所有决策正文。服务逐批让出事件循环，配对 Bootstrap 在 Worker 中执行。主结果与分页配对分开存储，只开放已完成的对应修订。
+4. 导出队列复用同一数据适配器。先写入临时目录，检查修订后原子发布。独立 SSR 构建将相同计算核心和校验库打包到 .cache/offline/recalculate.mjs，解压研究包只需 Node.js 24。Web 端仅依赖类型和同源 API。详见[评价 API](evaluation-api.md)及[导出](exports.md)。
+
 ## 正式部署判断
 
 保留根目录、main 发布方式、exp/** 分支排除、函数参数与现有 Supabase 兼容性检查。根 vercel.json 使用 `"ignoreCommand": "node scripts/vercel-ignore.mjs"`。[Vercel 配置说明](https://vercel.com/docs/project-configuration/vercel-json#ignorecommand)规定仓库命令覆盖 Dashboard 中的 Ignored Build Step，退出 0 取消构建，退出 1 继续。

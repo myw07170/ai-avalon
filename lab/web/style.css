@@ -158,3 +158,13 @@ progress { width:100%; accent-color:var(--accent); height:18px; margin:10px 0 }
 .usage td button { padding:0; border:0; color:var(--accent); text-align:left; background:transparent }
 .usage td button:hover { text-decoration:underline }
 .usage td small { font-size:.75rem }
+.research .row { margin:12px 0; align-items:end }
+.research .field { margin:0 }
+.research table { font-size:.86rem; font-variant-numeric:tabular-nums }
+.research .effect { background:var(--wash); border-left:4px solid var(--accent); padding:16px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin:16px 0 }
+.effect b { font-size:1.4rem }
+.research .export { margin-top:20px; padding-top:16px; border-top:1px solid var(--line) }
+.research details { margin:10px 0 }
+.research .scroll { max-height:440px; overflow:auto }
+.research th { position:sticky; top:0; background:var(--wash) }
+@media (max-width:700px) { .runRow > span.row { grid-column:1/-1 } }

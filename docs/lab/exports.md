@@ -1,5 +1,9 @@
 # 研究报告、数据包与离线复算
 
+## 两种导出入口
+
+本页描述研究报告和离线复算。单局或批量复盘用 [Game Library 的对局包](game-library.md)，格式为 avalon-game-v1，默认包含终局角色与已结算动作。详细包额外包含敏感的私人数据，须显式确认。两种对局包都从历史库导入，均不创建 Run。永久删除来源 Run 时，Lab 会整包清理相关研究导出，包括跨 Run 文件。
+
 ## 导出权限
 
 活动 Run 等待稳定后再导出。任一选中运行暂停或中断时，HTML、Markdown 可分别选中文或英文，CSV 只生成 runs、metrics、pairs、resources、observations、comparison 和三张 Token 统计表。JSONL、完整 CSV 和 ZIP 需要所有运行均已完成、失败或取消。取消会永久结束续跑，谨慎操作。

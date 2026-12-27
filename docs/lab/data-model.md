@@ -1,4 +1,4 @@
-# 实验原始数据与查询契约 v4
+# 实验原始数据与查询契约 v5
 
 [配置与解析](presets.md) · [评价口径](evaluation.md) · [运行指南](running-experiments.md)
 
@@ -6,7 +6,7 @@
 
 ## 版本与关联
 
-[数据库定义](../../lab/server/database.ts) 按 `PRAGMA user_version` 顺序执行 v1 至 v4 迁移。持有独占锁后，在同一个事务内建表、建索引、更新版本。失败回滚，遇到更高版本拒绝启动。升级前可停服备份整个 runs 目录。降级需还原备份。v2 补齐分页索引所需的 ownerRunId，v3 保留旧摘要、快照及原始数据，旧请求的 parseStatus 为空。v4 保留升级前 ready 评价及配对副本 evaluations_v3、evaluation_pairs_v3，活动评价缓存按原逻辑重算。新 Run 记录版本为 4，冻结快照为 1，Preset 版本独立。评价结果与研究数据分别采用 schemaVersion 1，计算规则版本为 4b.2。
+[数据库定义](../../lab/server/database.ts) 按 `PRAGMA user_version` 顺序执行 v1 至 v5 迁移。持有独占锁后，在同一个事务内建表、建索引、更新版本。失败回滚，遇到更高版本拒绝启动。升级前停服备份整个 `lab-data/`，保留 runs、exports 和预设。降级需还原备份。v2 补齐分页索引所需的 ownerRunId，v3 保留旧摘要、快照及原始数据，旧请求的 parseStatus 为空。v4 保留升级前 ready 评价及配对副本 evaluations_v3、evaluation_pairs_v3，活动评价缓存按原逻辑重算。v5 增加对局索引与可选的私人快照，既有 Run 的 schemaVersion 和冻结配置不改写。新 Run 记录版本为 5，冻结快照为 1，Preset 版本独立。评价结果与研究数据分别采用 schemaVersion 1，计算规则版本为 4b.2。
 
 [记录类型](../../lab/core/records.ts) 和 [运行类型](../../lab/core/runs.ts) 是 Phase 4A 的读取入口。
 
@@ -20,6 +20,13 @@
 | decisions | decisionId 唯一，外键关联 gameAttemptId。data 为 LabDecision。batchIndex 标识同一尝试中的并发批次，playerId 标识行动人，commitIndex 是实际提交顺序 |
 | harness_observations | 每个新决策最多一条，按 decisionId 关联。ObservationRecord 含 history、memory、experience 和可空的 profile。reflection 是 memory 的可选成员 |
 | llm_calls | 每次预算占用生成独立 callId。CallRecord 按 (decisionId,attemptIndex) 唯一，关联 runId。该 attemptIndex 表示同一决策的请求序号 |
+| game_library | archiveId 主键，(runId, gameId) 唯一，保留实际完成尝试、来源和筛选摘要 |
+| game_archives | 每局最多一个独立的压缩 GameArchiveV1。没有独立副本时引用原始记录 |
+| game_annotations、game_tags、library_exclusions | 收藏、备注、标签及可恢复的移除标记，均随库内实体删除 |
+| decision_snapshots | 按 Run、Game、Attempt、Decision 保存状态、座位、能力和详细引用。状态包含 started、prepared、committed、discarded、failed、interrupted |
+| trace_blobs | 内容摘要去重，压缩保存合法观察、私人状态、配置和 Prompt，回收时核对所有引用 |
+| export_runs、cleanup_jobs | 研究导出与来源多对多关联，撤销下载和待清理文件清单同事务提交 |
+| run_lineage | 删除原始 Run 后仍可追踪重跑来源 ID |
 | run_summaries | 可重建的基础摘要，与原始记录分离。暂停和中断时为阶段性结果，Resume 时删除并在下次结算重建 |
 | evaluations | 每个 runId 当前的 revision、version、status、error 和结果 JSON。revision 是对应 Run 的最新事件 ID，缺少事件时为 0 |
 | evaluation_pairs | 主键 (runId, seed)，检查原因、受影响局号及配对结果。父评价删除时级联删除 |
@@ -71,7 +78,7 @@ for (const games of manager.batches(runId, "games", { limit: 100 })) {
 - Experience 的 use、learn 均关闭。仅在存在观察回调时记录 eligible、injected、used 的数量、invalid 和 chars。自动动作没有 History、Memory 或模型请求。
 - 旧记录缺失的字段返回 null 或可选字段缺省。v1 仍可读取 games.missionResults 和已保存的候选，无法补出尝试结果、细粒度观测或时间段。正常无任务的终局有空数组，与未知不同。
 - Remote 发送前同事务保存决策、History、调用行及预算。按批次刷盘，并发准备完成时额外记录。Mock 每 16 批及结束时刷盘。强制终止可能丢失上次刷盘后的过程观测。恢复通过同一开局新建尝试，保留之前所有已写入数据。崩溃段 endedAt 未知，累计时间截至最后持久化点。
-- 禁止保存认证头、密钥、完整 Prompt、私人推理、记忆正文、模型原始响应或供应商错误正文。公开动作按引擎实际提交内容记录，命中凭据检查时脱敏。不要把原始库交给 Agent。
+- 禁止保存认证头、密钥、隐藏推理、模型原始响应或供应商错误正文。basic 不保存完整 Prompt 或私人记忆。仅显式开启 detailed 时按白名单记录脱敏的应用层内容，见[读取契约与权限](game-library.md)。公开动作按引擎实际提交内容记录，命中凭据检查时脱敏。不要把原始库交给 Agent。
 
 ## 用量与评价边界
 

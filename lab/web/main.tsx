@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useState, useEffect } from "react";
+import {GameLibrary} from "./GameLibrary";
 import { LibraryPage } from "./Library";
 import { Setup } from "./Setup";
 import { RunList, RunPage } from "./Runs";
@@ -25,6 +26,7 @@ const pages = {
   dashboard: ["Dashboard", "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
   "experiment-setup": ["Experiment Setup", "M9 3h6M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8"],
   runs: ["Runs", "M4 6h16M4 12h16M4 18h16M1 6h.1M1 12h.1M1 18h.1"],
+  "game-library":["Game Library","M3 4h18v4H3zM5 8v12h14V8M9 12h6"],
   compare: ["Compare", "M4 4h5v16H4zM15 4h5v16h-5zM12 2v20"],
   usage: ["Usage", "M3 20V4m0 16h18M7 16v-4m5 4V6m5 10V9"],
   presets: ["Presets", "M4 4h16v5H4zM4 13h16v7H4zM8 16h3"],
@@ -129,7 +131,7 @@ function App() {
     raw === "models-providers" ? "presets" : raw && Object.hasOwn(pages, raw) ? raw : "dashboard"
   ) as keyof typeof pages;
   const run = page === "runs" && id;
-  const title = game
+  const title = game || page==="game-library"&&id
     ? t("Game Inspector")
     : run
       ? label(tab ? tab[0]!.toUpperCase() + tab.slice(1) : "Monitor")
@@ -205,10 +207,10 @@ function App() {
         <nav>
           {Object.entries(pages).map(([key, [text, icon]], i) => (
             <div key={key}>
-              {i === 0 || i === 3 || i === 5 ? (
+              {i === 0 || i === 3 || i === 6 ? (
                 <small>
                   {
-                    [l("Workspace", "工作区"), "", "", l("Analysis", "研究分析"), "", l("Library", "配置库")][
+                    [l("Workspace", "工作区"), "", "", l("Analysis", "研究分析"), "", "", l("Library", "配置库")][
                       i
                     ]
                   }
@@ -291,6 +293,7 @@ function App() {
                 ) : (
                   <RunList />
                 ))}
+              {page==="game-library"&&<GameLibrary id={id} notify={notify}/>}
               {page === "compare" && <Compare data={data} />}
               {page === "usage" && <Usage />}
               {page === "presets" && <LibraryPage key={category} {...actions} kind={category} />}

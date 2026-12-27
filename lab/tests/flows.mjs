@@ -108,6 +108,9 @@ try {
     await click("Dashboard");
     await page.getByRole("button", { name: preset }).click();
     await field("Seed count").fill("1");
+    const level=field("Trace detail level");
+    assert.equal(await level.inputValue(),"basic");
+    if(remote)await level.selectOption("detailed");
     if (remote) {
       await field("Group A model").selectOption(modelIds[0]);
       await field("Group B model").selectOption(modelIds[1]);
@@ -126,6 +129,7 @@ try {
     await click("Start Experiment");
     const modal = page.getByRole("dialog");
     if (remote) {
+      await modal.getByText("Detailed · includes private memory",{exact:true}).waitFor();
       await modal.getByText("Request concurrency", { exact: true }).waitFor();
       assert.match(await modal.innerText(), /Deep thinking On · 768 tokens/);
       await modal.getByRole("checkbox").check();
@@ -145,6 +149,8 @@ try {
   page.once("dialog", (d) => d.accept());
   const two = await run(/Model Comparison Template/, true);
   assert.equal((await get("runs/" + two)).snapshot.experiment.requestConcurrency, 3);
+  assert.equal((await get("game-library?mode=model_vs_model&execution=remote")).total,2);
+  assert.equal((await get("game-library?mode=self_play&execution=mock")).total,1);
   assert.equal(models.size, 2);
   assert.equal((await get("runs")).total, 2);
   const summary = (await get("runs/" + two + "/evaluation")).result;

@@ -1,4 +1,5 @@
 // Exercise real process death after durable reservation and before a response.
+import {DatabaseSync} from "node:sqlite";
 import { strict as assert } from "node:assert";
 import { fork } from "node:child_process";
 import { once } from "node:events";
@@ -39,7 +40,7 @@ if (process.send) {
     const {catalog} = await request("catalog");
     const model = {...catalog.models[0],id:"test",providerProfileId:"qwen-plan",model:"virtual"};
     await request("presets/models",model);
-    const experiment = {...catalog.experiments[0],executionMode:"remote",seedCount:1,maxApiCalls:2,
+    const experiment = {...catalog.experiments[0],traceDetailLevel:"detailed",executionMode:"remote",seedCount:1,maxApiCalls:2,
       groupA:{...catalog.experiments[0].groupA,modelPresetId:"test"}};
     const {token} = await request("runs/prepare",{operation:"start",experiment});
     const sent = message();
@@ -115,6 +116,14 @@ if (process.send) {
     assert.equal(final.observations[0].resources.all.uncertain,1);
     assert.equal(final.quality.replayed,1);
     assert.equal(calls,1);
+    assert.equal((await request("game-library")).total,0);
+    await server.close();server=null;
+    const db=new DatabaseSync(join(root,"runs","lab.sqlite"),{readOnly:true});
+    try{
+      assert.equal(db.prepare("SELECT status FROM decision_snapshots WHERE attempt=?").get(interrupted.gameAttemptId).status,"interrupted");
+      assert.equal(db.prepare("SELECT count(*) n FROM decision_snapshots WHERE status IN ('started','prepared')").get().n,0);
+      assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+    }finally{db.close()}
     console.log("Forced restart · uncertain reservation retained · explicit resume · budget enforced");
   } finally {
     if (child.exitCode===null && child.signalCode===null) child.kill("SIGKILL");

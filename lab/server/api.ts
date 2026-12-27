@@ -13,6 +13,12 @@ import { pipeline } from "node:stream/promises";
 import { maxBytes, PresetStore } from "./store";
 import { providerContext } from "./providers";
 import type { RecordKind } from "../core/records";
+import { Readable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
+import { setImmediate as yieldTurn } from "node:timers/promises";
+import { exportGame, importGame } from "./exchange";
+import { lightInspection, decisionDetail, runDecision, libraryInspection } from "./archives";
+import { impact, deleteRun } from "./lifecycle";
 import { Manager } from "./manager";
 
 export interface ApiOptions {
@@ -33,7 +39,8 @@ const roleOptions = Array.from({ length: MAX_PLAYABLE_PLAYERS - MIN_PLAYERS + 1 
 });
 
 async function json(req: IncomingMessage) {
-  if (req.headers["content-type"]?.split(";")[0] !== "application/json") throw new InvalidConfig("Expected JSON.");
+  if (req.headers["content-type"]?.split(";")[0] !== "application/json")
+    throw new InvalidConfig("Expected JSON.");
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
@@ -46,6 +53,33 @@ async function json(req: IncomingMessage) {
   } catch {
     throw new InvalidConfig("Invalid JSON.");
   }
+}
+async function importStream(req: IncomingMessage, m: Manager, safe: (v: unknown) => void) {
+  if (req.headers["content-type"] !== "application/x-ndjson") throw new InvalidConfig("Expected NDJSON.");
+  const counts = { imported: 0, upgraded: 0, skipped: 0, rejected: 0 };
+  const decoder = new StringDecoder("utf8");
+  let line = "";
+  function consume(value: string) {
+    if (!value.trim()) return;
+    try {
+      const data = JSON.parse(value);
+      safe(data);
+      counts[importGame(m, data)]++;
+    } catch {
+      counts.rejected++;
+    }
+  }
+  for await (const chunk of req) {
+    const rows = (line + decoder.write(chunk)).split("\n");
+    line = rows.pop()!;
+    if (line.length > 64 * 1024 * 1024) throw new InvalidConfig("Archive line too large.");
+    for (const row of rows) {
+      consume(row);
+      await yieldTurn();
+    }
+  }
+  consume(line + decoder.end());
+  return counts;
 }
 export function createApi({ root, envFile, port }: ApiOptions) {
   const host = "127.0.0.1:" + port;
@@ -83,6 +117,72 @@ export function createApi({ root, envFile, port }: ApiOptions) {
       return send(403, { error: "Local Lab requests only." });
     try {
       const path = req.url;
+      const [route, search] = path?.split("?", 2) ?? [];
+      const params = Object.fromEntries(new URLSearchParams(search));
+      if (route?.startsWith("/game-library")) {
+        const m = runs(),
+          library = m.library;
+        if (method === "GET") {
+          if (route === "/game-library") {
+            const page = library.list(params);
+            assertSafe(page);
+            return send(200, page);
+          }
+          const match = /^\/game-library\/([a-f0-9]{64})(\/decision)?$/.exec(route);
+          if (match) {
+            const data = match[2]
+              ? decisionDetail(m, match[1]!, z.string().min(1).max(128).parse(params.decision))
+              : libraryInspection(m, match[1]!);
+            assertSafe(data);
+            return send(200, data);
+          }
+        }
+        if (method === "POST") {
+          if (route === "/game-library/import") return send(200, await importStream(req, m, assertSafe));
+          const body = await json(req);
+          assertSafe(body);
+          if (route === "/game-library/select") return send(200, library.select(body));
+          if (route === "/game-library/batch") return send(200, library.update(body));
+          if (route === "/game-library/export") {
+            const { ids, detailed } = library.export(body);
+            async function* lines() {
+              for (const id of ids) {
+                const data = exportGame(m, id, detailed);
+                assertSafe(data);
+                yield JSON.stringify(data) + "\n";
+                await yieldTurn();
+              }
+            }
+            res.writeHead(200, {
+              "Content-Type": "application/x-ndjson",
+              "Content-Disposition": 'attachment; filename="avalon-games.jsonl"',
+              "Cache-Control": "no-store",
+              "X-Content-Type-Options": "nosniff",
+            });
+            return pipeline(Readable.from(lines()), res).catch(() => res.destroy());
+          }
+        }
+        return send(404, { error: "Unknown library endpoint." });
+      }
+      const remove = /^\/runs\/([a-f0-9-]{36})\/deletion$/.exec(route ?? "");
+      if (remove) {
+        const id = z.uuid().parse(remove[1]);
+        if (method === "GET") return send(200, impact(runs(), id));
+        if (method === "POST") {
+          const q = z
+            .strictObject({ keep: z.boolean(), confirmation: z.string(), runId: z.literal(id) })
+            .parse(await json(req));
+          return send(200, deleteRun(root, runs(), id, q.keep, q.confirmation));
+        }
+      }
+      const detail = /^\/runs\/([a-f0-9-]{36})\/inspect\/(game-\d+-[12])\/decision$/.exec(route ?? "");
+      if (method === "GET" && detail) {
+        const ref = z.string().min(1).max(128);
+        const q = z.strictObject({ attempt: ref, decision: ref }).parse(params);
+        const value = runDecision(runs(), z.uuid().parse(detail[1]), detail[2]!, q.attempt, q.decision);
+        assertSafe(value);
+        return send(200, value);
+      }
       if (method === "POST" && (path === "/evaluations/compare" || path === "/exports")) {
         const body = await json(req);
         assertSafe(body);
@@ -134,7 +234,13 @@ export function createApi({ root, envFile, port }: ApiOptions) {
         const view = /^\/runs\/([0-9a-f-]{36})\/(?:games\/search|inspect\/(game-\d+-[12]))$/.exec(pathname!);
         if (view) {
           const id = z.uuid().parse(view[1]);
-          const data = view[2] ? inspect(runs(), id, view[2], params) : searchGames(runs(), id, params);
+          const summary = view[2] && params.summary === "1";
+          if (summary) delete params.summary;
+          const data = view[2]
+            ? summary
+              ? lightInspection(inspect(runs(), id, view[2], params))
+              : inspect(runs(), id, view[2], params)
+            : searchGames(runs(), id, params);
           assertSafe(data);
           return send(200, data);
         }
@@ -164,7 +270,9 @@ export function createApi({ root, envFile, port }: ApiOptions) {
         const list = /^\/runs(?:\?(.*))?$/.exec(path);
         if (method === "GET" && list)
           return send(200, runs().list(Object.fromEntries(new URLSearchParams(list[1]))));
-        const match = /^\/runs\/([0-9a-f-]{36})(?:\/(progress|results|resume|pause|cancel|rerun))?$/.exec(path);
+        const match = /^\/runs\/([0-9a-f-]{36})(?:\/(progress|results|resume|pause|cancel|rerun))?$/.exec(
+          path,
+        );
         if (method === "GET" && match) {
           const id = z.uuid().parse(match[1]);
           if (!match[2]) return send(200, runs().view(id));
@@ -196,7 +304,8 @@ export function createApi({ root, envFile, port }: ApiOptions) {
             ? { ...input, id: "draft" }
             : input;
         const resolution = resolveExperiment(store.read().catalog, draft, statuses);
-        const preview = path === "/preview" && !resolution.errors.length ? safePreview(runs(), resolution) : null;
+        const preview =
+          path === "/preview" && !resolution.errors.length ? safePreview(runs(), resolution) : null;
         return send(200, { ...resolution, preview });
       }
       const importing = /^\/import\/([a-z]+)$/.exec(path ?? "");

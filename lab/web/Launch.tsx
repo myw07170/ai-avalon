@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { label, message, name, t } from "./i18n";
+import { l, label, message, name, t } from "./i18n";
 import type { Experiment } from "../core/presets";
 
 import type { Confirmation, RunInfo } from "../core/runs";
@@ -107,6 +107,8 @@ export function Launch({
               )}
               <dt>{t("Model")}</dt>
               <dd>{remote ? models.join(" / ") : t("Offline Mock")}</dd>
+              <dt>{l("Trace detail level","决策采集级别")}</dt>
+              <dd>{s.experiment.traceDetailLevel==="detailed"?l("Detailed · includes private memory","详细 · 含私人记忆"):l("Basic","基础")}</dd>
               <dt>{t("Scenario")}</dt>
               <dd>
                 {name(s.scenario)} · v{s.scenario.version}

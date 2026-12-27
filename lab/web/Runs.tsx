@@ -23,6 +23,7 @@ import {
 } from "./ui";
 import { Launch } from "./Launch";
 import { Results, ExportPanel } from "./Research";
+import { DeleteRun } from "./DeleteRun";
 import { Games, Inspector } from "./Games";
 export type Run = ReturnType<Reports["view"]>;
 const active = (r: RunInfo) => ["planned", "running", "pausing"].includes(r.status);
@@ -321,6 +322,8 @@ export function Config({ run }: { run: Run }) {
           </dd>
           <dt>{t("Game concurrency")}</dt>
           <dd>{s.experiment.concurrency}</dd>
+          <dt>{l("Trace detail level", "决策采集级别")}</dt>
+          <dd>{label(s.experiment.traceDetailLevel ?? "basic")}</dd>
           {remote && (
             <>
               <dt>{t("Request concurrency")}</dt>
@@ -328,7 +331,8 @@ export function Config({ run }: { run: Run }) {
             </>
           )}
         </dl>
-        {run.sourceId && (
+        {run.sourceId && !run.sourceAvailable && <small>{l("Deleted source","来源已删除")} · {run.sourceId}</small>}
+        {run.sourceAvailable && run.sourceId && (
           <a href={"#runs/" + run.sourceId}>
             {t("Source")} · {run.sourceId}
           </a>
@@ -444,7 +448,17 @@ export function RunPage({ id, tab, game, data }: { id: string; tab: string; game
             </p>
           )}
           {tab === "monitor" && <Monitor p={p} />}
-          {tab === "configuration" && <Config run={run} />}
+          {tab === "configuration" && (
+            <>
+              <Config run={run} />
+              {stable && !resume(p) && (
+                <section className="panel row">
+                  <DeleteRun id={id} keep />
+                  <DeleteRun id={id} />
+                </section>
+              )}
+            </>
+          )}
           {tab === "games" &&
             (game ? (
               <Inspector run={run} game={game} live={!stable || resume(p)} />

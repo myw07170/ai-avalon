@@ -63,6 +63,7 @@ const experiment = z.strictObject({
   hypothesis: z.string().max(2000).optional(),
   researchQuestion: z.string().max(2000).optional(),
   expectedDifferences: z.array(z.string().max(128).regex(/^[a-zA-Z]+(?:\.[a-zA-Z_]+)*$/)).max(256).optional(),
+  traceDetailLevel: z.enum(['basic', 'detailed']).optional(),
   requestConcurrency: z.int().min(1).max(256).optional(),
 }).superRefine((e, ctx) => {
   const single = e.experimentMode === "self_play";

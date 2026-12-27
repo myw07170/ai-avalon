@@ -1,5 +1,7 @@
 # 运行 AI Avalon 实验
 
+首次升级前停服备份 `lab-data/`，首次打开运行数据库时自动升级至 v5 并补索引。在实验配置选择 basic 或 detailed，运行后从 [Game Library](game-library.md) 查看完成局。若需清理 Run，先核对关联归档、评价及跨 Run 导出清单。
+
 [Lab 首页](../../lab/README.md) · [配置](presets.md) · [统计口径](evaluation.md) · [数据契约](data-model.md)
 
 ## 首次运行

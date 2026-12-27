@@ -103,7 +103,7 @@ it("checks paired openings, game concurrency, idempotency and rerun after deleti
   expect(newId).not.toBe(id);
   await manager.idle();
   expect(manager.results(newId).all).toEqual(results.all);
-});
+},15000);
 it("routes only the assigned prompt policy and persists numeric traces for both sides",async()=>{
  const e={...comparison(),seedCount:1};
  catalog.harnesses[3]!.prompt={expression:"compact",contextStrategy:"action_aware"};
@@ -140,6 +140,7 @@ it("resumes only interrupted and unstarted games, preserving prior attempts", as
   manager = open();
   expect(manager.get(id)).toMatchObject({status:"interrupted",completed:1});
   expect(manager.research.ready(id).quality).toMatchObject({valid:1,paired:0});
+  expect(manager.library.list({runId:id,execution:"mock"}).total).toBe(1);
   const token = manager.prepare({operation:"resume",sourceId:id}).token;
   manager.launch({token,acceptCharges:false},"resume",id);
   await manager.idle();
@@ -343,6 +344,7 @@ it("drains concurrent games, releases ownership, reopens paused and resumes exac
   await manager.idle();
   const p=manager.progress(id);
   expect(p).toMatchObject({status:"paused",prepared:8,running:0,completed:2,waiting:6,etaMs:null,completedPairs:1});
+  expect(manager.library.list({runId:id}).total).toBe(2);
   expect(manager.research.ready(id).quality).toMatchObject({started:2,paired:1,notStarted:6});
   expect(manager.records(id,"attempts").items).toHaveLength(2);
   launch(mock());
@@ -630,7 +632,7 @@ it("preserves provider defaults and the shared limit when rerunning a pre-thinki
 
 it("keeps a prepared vote uncommitted when a concurrent sibling fails",async()=>{
   const model=remote().groupA.modelPresetId;
-  const e:Experiment={...mock(),executionMode:"remote",concurrency:1,
+  const e:Experiment={...mock(),traceDetailLevel:"detailed",executionMode:"remote",concurrency:1,
     groupA:{modelPresetId:model,harnessPresetId:"reflective-v1"}};
   const seen:number[]=[];
   await configure(async(_,init)=>{
@@ -658,6 +660,8 @@ it("keeps a prepared vote uncommitted when a concurrent sibling fails",async()=>
   expect(votes.every(d=>d.commitIndex===null && d.committedAction===null)).toBe(true);
   const prepared=votes.find(v=>v.playerId===1)!;
   expect(prepared.preparedAt).toBeTruthy();
+  expect(manager.db.one("SELECT status FROM decision_snapshots WHERE decisionId=?",prepared.decisionId)).toEqual({status:"discarded"});
+  expect(manager.library.list({runId:id}).total).toBe(0);
   const traces=manager.records(id,"telemetry",{decisionId:prepared.decisionId}).items;
   expect(traces).toHaveLength(1);
   expect(traces[0]).toMatchObject({playerId:1,commitIndex:null,

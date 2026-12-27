@@ -21,7 +21,7 @@ export interface ExperimentRecord {
   experimentId: string; name: string; createdAt: string; source: string;
 }
 export interface RunRecord {
-  experimentId: string; runId: string; schemaVersion: 1 | 2 | 3 | 4; status: RunStatus;
+  experimentId: string; runId: string; schemaVersion: 1 | 2 | 3 | 4 | 5; status: RunStatus;
   createdAt: string; startedAt: string | null; finishedAt: string | null;
   gitCommit: string | null; dirty:boolean|null; build:string; rng:string;
   snapshot:Snapshot; sourceId:string|null; elapsedMs:number; reason:string|null;
@@ -84,7 +84,7 @@ export interface HarnessObservation {
     used: number | null; invalid: boolean | null; chars: number | null;
   } | null;
 }
-export type TrackedDecision = LabDecision & { observation: HarnessObservation };
+export type TrackedDecision = LabDecision & { observation: HarnessObservation; trace?: import('./snapshot').DecisionSnapshotV1 };
 export type DecisionRef = Pick<LabDecision,"gameId"|"gameAttemptId"|"decisionId"|"playerId"|"kind"|"commitIndex">;
 export type ObservationRecord = DecisionRef & HarnessObservation;
 export type CallRecord = LlmCall & DecisionRef & {runId:string; budgetReserved:boolean};

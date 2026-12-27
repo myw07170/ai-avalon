@@ -101,7 +101,7 @@ export class Exports {
   async file(id: string, fileId: string) {
     const job = this.get(id);
     const file = job.files.find((f) => f.fileId === fileId);
-    if (job.status !== "ready" || !file || !/^[-a-z0-9]+\.[a-z0-9]+$/.test(file.name)) throw invalid();
+    if (job.status !== "ready" || !file || !/^[-a-z0-9_]+\.[a-z0-9]+$/.test(file.name)) throw invalid();
     const dir = join(this.base, id);
     for (const path of [this.root, this.base, dir]) {
       const info = await lstat(path);
@@ -144,7 +144,10 @@ export class Exports {
     if (limited && (options.format === "jsonl" || options.format === "bundle"))
       throw new InvalidConfig("Finish or cancel the run before exporting raw records.");
     const id = randomUUID();
-    this.research.db.write("INSERT INTO exports VALUES(?,'pending','[]')", id);
+    this.research.db.transaction(()=>{
+      this.research.db.write("INSERT INTO exports VALUES(?,'pending','[]')", id);
+      for(const run of options.runIds)this.research.db.write("INSERT INTO export_runs VALUES(?,?)",id,run);
+    });
     this.tail = this.tail
       .then(() => this.build(id, options, comparison, limited))
       .catch(() => {

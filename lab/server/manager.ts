@@ -12,6 +12,9 @@ import { Database, now } from "./database";
 import { Reports } from "./results";
 import { Research } from "./research";
 import { Exports } from "./exports";
+import { LibraryService } from "./library";
+import { indexExports, cleanExports } from "./lifecycle";
+import { backfill } from "./library-index";
 import { Telemetry, settle, OpeningMismatch } from "./telemetry";
 
 type Provider = ReturnType<typeof providerContext>;
@@ -35,6 +38,7 @@ const build = createHash("sha256").update(readFileSync(new URL(import.meta.url))
 type Active = { id:string; pausing:boolean; controller:AbortController; done:Promise<void>; elapsed:()=>number };
 
 export class Manager extends Reports {
+  readonly library = new LibraryService(this);
   readonly research=new Research(this);
   readonly exports:Exports;
   private active?: Active;
@@ -53,6 +57,9 @@ export class Manager extends Reports {
     }
     for (const row of this.db.all<{runId:string}>("SELECT runId FROM runs WHERE runId NOT IN (SELECT runId FROM run_summaries)"))
       this.summarize(row.runId);
+    backfill(this.db);
+    indexExports(root,this.db);
+    cleanExports(root,this.db);
     this.research.recover();
   }
   private autoEvaluate(id:string) {
@@ -131,7 +138,7 @@ export class Manager extends Reports {
         this.db.write("INSERT OR IGNORE INTO experiments VALUES(?,?,?,?)",e.id,e.name,time,operation);
         this.db.write(`INSERT INTO runs(runId,experimentId,snapshot,gitCommit,dirty,build,schemaVersion,rng,sourceId,
           name,executionMode,experimentMode,models,gameCount,pairCount,concurrency,maxApiCalls,status,createdAt)
-          VALUES(?,?,?,?,?,?,4,'mulberry32/isolated-turn-v1',?,?,?,?,?,?,?,?,?,'planned',?)`,
+          VALUES(?,?,?,?,?,?,5,'mulberry32/isolated-turn-v1',?,?,?,?,?,?,?,?,?,'planned',?)`,
           id,e.id,JSON.stringify(snapshot),git("rev-parse","HEAD"),dirty === null ? null : Number(!!dirty),build,
           sourceId ?? null,e.name,e.executionMode,e.experimentMode,JSON.stringify(models),gameCount,pairCount,e.concurrency,e.maxApiCalls,time);
       } else {

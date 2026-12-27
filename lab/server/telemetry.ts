@@ -4,6 +4,8 @@ import type { Resolution } from "../core/resolve";
 import type { TrackedDecision, LlmCall, AttemptStatus, GameStatus, RunStatus } from "../core/records";
 import type { GameState } from "@/lib/game";
 import type { Changes, GameSink, PlannedGame } from "../runner/experiment";
+import { indexCompleted } from "./library-index";
+import { collectBlobs, persistSnapshot } from "./snapshots";
 import { Database, now } from "./database";
 
 function opening(game: PlannedGame) {
@@ -68,7 +70,8 @@ export class Telemetry implements GameSink {
       return true;
     });
   }
-  private decision({observation, ...d}: TrackedDecision) {
+  private decision({observation, trace, ...d}: TrackedDecision) {
+    if(trace)persistSnapshot(this.db,this.id,d.gameId,trace);
     this.db.write(`INSERT INTO decisions(decisionId,gameAttemptId,playerId,kind,status,commitIndex,data,ownerRunId) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(decisionId) DO UPDATE SET
       status=excluded.status,commitIndex=excluded.commitIndex,data=excluded.data`,
       d.decisionId,d.gameAttemptId,d.playerId,d.kind,d.status,d.commitIndex,JSON.stringify(d),this.id);
@@ -129,6 +132,7 @@ export class Telemetry implements GameSink {
             valid ? "completed" : "incomplete", valid ? null : "opening_mismatch",Number(valid),this.id,pairId);
         }
       }
+      if(status==="completed")indexCompleted(db,this.id,gameId);
       db.event(this.id, gameId + " " + status + (reason ? " · " + reason : ""));
     });
   }
@@ -147,6 +151,7 @@ export function settle(db: Database, id: string, status: Exclude<RunStatus,"plan
     if (!paused) {
       db.write(`UPDATE llm_calls SET status='interrupted',uncertain=1,errorCategory='unknown_outcome'
         WHERE runId=? AND status='running'`, id);
+      db.write("UPDATE decision_snapshots SET status=CASE status WHEN 'prepared' THEN 'discarded' ELSE 'interrupted' END WHERE runId=? AND status IN ('started','prepared')",id);
       db.write(`UPDATE decisions SET status='interrupted',data=json_set(data,'$.status','interrupted','$.errorCategory','interrupted')
         WHERE status='running' AND gameAttemptId IN (SELECT gameAttemptId FROM game_attempts WHERE runId=?)`, id);
       db.write(`UPDATE game_attempts SET status='interrupted',errorCategory='interrupted'
@@ -164,6 +169,8 @@ export function settle(db: Database, id: string, status: Exclude<RunStatus,"plan
       status,reason,elapsedMs,paused || status==="interrupted" ? null : time,id);
     db.write(`UPDATE run_segments SET endedAt=?,elapsedMs=?-baseMs,status=?,reason=?
       WHERE runId=? AND status IS NULL`,recovered ? null : time,elapsedMs,status,reason,id);
+    // A final memory snapshot supersedes the prepared one. Reclaim only unreferenced blobs.
+    if(db.one("SELECT 1 FROM decision_snapshots WHERE runId=? LIMIT 1",id))collectBlobs(db);
     db.event(id,status + (reason ? " · " + reason : ""),status,reason);
   });
 }

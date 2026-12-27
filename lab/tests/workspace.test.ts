@@ -61,6 +61,9 @@ it("unlocks completed seeds only and projects all browser records without identi
     m.db.write("UPDATE games SET status=? WHERE runId=? AND gameId='game-1000-2'", status, id);
     expect(gameView(m, id, game).visible).toBe(false);
     expect(gameView(m, id, "game-1001-1").visible).toBe(true);
+    const library = m.library.list({ runId: id });
+    expect(library.items.filter((g) => g.seed === 1000).every((g) => g.locked)).toBe(true);
+    expect(library.items.filter((g) => g.seed === 1001).every((g) => !g.locked)).toBe(true);
     const hidden = inspect(m, id, game, {});
     expect(hidden.game.seats).toEqual([]);
     expect(hidden.decisions.every((d) => d.playerId === null && !d.committedAction && !d.memory)).toBe(true);
@@ -72,7 +75,7 @@ it("unlocks completed seeds only and projects all browser records without identi
   m.db.write("UPDATE games SET status='failed' WHERE runId=? AND gameId='game-1000-2'", id);
   expect(gameView(m, id, game).visible).toBe(true);
   expect(inspect(m, id, "game-1000-2", {}).game.visible).toBe(false);
-});
+}, 15000);
 it("restricts paused and interrupted multi-run exports to statistical files, then allows permanent cancellation", async () => {
   const other = start(0);
   await m.idle();

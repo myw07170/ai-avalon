@@ -1,5 +1,7 @@
 # Token 分析与 Prompt 实验
 
+在 [Decision Inspector](game-library.md) 选择 Prompt 和 Usage 可核对同一次决策的模块估算与请求用量。basic 只存统计。detailed 复用最终一次渲染，增加脱敏文本与重试反馈，不额外请求模型。Mock 显示模拟文本，自动动作无估算。详细内容不参与离线评价。
+
 [预设](presets.md) · [运行](running-experiments.md) · [统计](evaluation.md) · [比较](compare.md) · [导出](exports.md)
 
 ## 复现一组对照

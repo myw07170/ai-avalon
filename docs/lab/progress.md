@@ -1,5 +1,23 @@
 # Lab 开发进度
 
+## Game Library 与 Decision Inspector
+
+`exp/lab-foundation` 在 SQLite v5 增加[统一历史库与决策检查器](game-library.md)。评价保持 4b.2。新增内容仅在 Lab 内使用，正式产品保持独立。旧库首次打开自动回填，可在升级前停服备份整个 `lab-data/`。默认 basic，详细采集需显式启用。
+
+- Lab 类型检查和构建通过。Vitest 共 11 个文件、79 项通过。可使用 `pnpm --dir lab run test --maxWorkers=2` 降低并行集成测试的资源竞争。
+- 在临时 SQLite 验证 v1–v4 迁移、失败回滚、分批回填中断续建、重复索引及冲突终局排除。验证删除隔离、重跑来源追踪、独立归档回滚、历史跨 Run 导出关联和崩溃后文件清理。
+- 对比固定种子 basic 与 detailed 的动作和 Token Profile。模拟 Provider 额外核对请求正文、重试、记忆更新与脱敏。实际经验学习与 Decision Replay 保持未启用。
+- Chromium 验证双语、三种实验模式、详细采集启动确认、选择和排除、标注、导入导出、时间线跳转、全屏深链接、360 像素布局及永久删除的两次确认。强制终止后检查详细状态、保留预算及显式续跑。
+- 100 个种子、200 局 Mock、17,984 次决策，其中 1,160 次自动动作，0 次远程调用。跨页全选、SQLite 完整性和外键、单 Run 与跨 Run JSONL 独立复算均通过。两次末页 API 读取分别为 16 和 22 毫秒。
+- 产品 PlayerView、编排器、Harness、客户端和 Prompt 相关回归 11 个文件、325 项通过。部署隔离另有 4 项通过，临时 Git 测试使用 20 秒单例时限。没有使用付费 API。
+
+同一配置的两个种子共四局 Mock，先 basic 后 detailed。下表为两次浏览器流程实测。磁盘按关服后同一 SQLite 主文件的增长量计算，首批含建库开销，第二批可能复用空闲页。耗时取 Run 自身记录，受机器并发负载影响。数值仅供容量预估。
+
+| 模式 | 第一次耗时 | 第二次耗时 | 主文件增长 |
+| --- | ---: | ---: | ---: |
+| basic | 1.48 秒 | 2.67 秒 | 1.36–1.38 MiB |
+| detailed | 3.62 秒 | 6.20 秒 | 5.32–5.33 MiB |
+
 ## Token 分析与 Prompt 优化
 
 已在 `exp/lab-foundation` 接入 [Token Analysis、Compact 与 Action-aware](token-analysis.md)。SQLite v4、评价 4b.2，产品继续使用原发布配置。安装依赖、词表、实验设置与结果均留在 Lab。Windows、Node.js 24.17.0、pnpm 11.2.2 验收如下。

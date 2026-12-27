@@ -67,11 +67,14 @@ export function resolveExperiment(catalog: Catalog, input: unknown, statuses: Pr
   // Missing fields in a frozen run mean provider defaults and the original shared concurrency.
   // Apply today's defaults only to new runs, including starts from older saved presets.
   if (source === "preset") {
+    // Insert the default before requestConcurrency to preserve resume fingerprint ordering.
+    const concurrency = experiment.requestConcurrency;
+    delete experiment.requestConcurrency;
+    experiment.traceDetailLevel ??= "basic";
     for(const group of [groupA,groupB]) if(group){
       group.harness=schemas.harnesses.parse({...group.harness,prompt:resolvePrompt(group.harness.prompt)});
     }
-    if (experiment.executionMode === "remote") experiment.requestConcurrency ??= scenario.playerCount;
-    else delete experiment.requestConcurrency;
+    if (experiment.executionMode === "remote") experiment.requestConcurrency = concurrency ?? scenario.playerCount;
     for (const group of [groupA, groupB]) {
       if (group?.provider.provider !== "qwen") continue;
       // Keep schema field order stable for the serialized resume fingerprint, even

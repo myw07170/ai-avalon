@@ -1,6 +1,7 @@
+import { Decisions, timelineLinks } from "./Decisions";
 import type { Inspection, searchGames } from "../server/inspect";
 import type { Run } from "./Runs";
-import {moduleLabel} from "./PromptEditor";
+import { moduleLabel } from "./PromptEditor";
 import { Select, ModelDetails } from "./shared";
 import { name, label, t, l } from "./i18n";
 import {
@@ -160,45 +161,9 @@ function eventText({ event: e, content }: Inspection["timeline"][number]) {
       return label(e.winner) + " · " + label(e.reason);
   }
 }
-function actionText(a: NonNullable<Decision["committedAction"]>) {
-  switch (a.type) {
-    case "PROPOSE_TEAM":
-      return a.team.map(seat).join(" ") + " · " + a.statement;
-    case "SPEAK":
-      return a.content;
-    case "CAST_VOTE":
-      return a.approve ? l("Approve", "赞成") : l("Reject", "否决");
-    case "CAST_MISSION_CARD":
-      return a.success ? l("Success card", "成功票") : l("Fail card", "失败票");
-    case "ASSASSINATE":
-      return l("Target ", "目标 ") + seat(a.targetId);
-  }
-}
-function DecisionDetail({ d }: { d: Decision }) {
-  const a = d.committedAction;
+function Usage({ d }: { d: Decision }) {
   return (
-    <div className="detail">
-      <code>{d.decisionId}</code>
-      <p>
-        {date(d.startedAt)} → {date(d.finishedAt)} · {d.errorCategory ?? label(d.status)} · {num(d.latencyMs)}{" "}
-        ms
-      </p>
-      <p>
-        {t("Action")}　
-        {a ? (
-          <>
-            <b>{a.type}</b> · {actionText(a)}
-          </>
-        ) : d.commitIndex == null ? (
-          t("Uncommitted")
-        ) : (
-          l("Protected or unavailable", "受保护或记录缺失")
-        )}
-      </p>
-      <p>
-        {t("fallback")} {truth(d.fallback)} · {t("rescue")} {truth(d.rescued)} ·{" "}
-        {l("Legality checked", "合法性检查")} {truth(d.legalityChecked)}
-      </p>
+    <div>
       {d.calls.length > 0 && (
         <Table
           heads={[
@@ -210,7 +175,10 @@ function DecisionDetail({ d }: { d: Decision }) {
             t("Input"),
             t("Output"),
             t("Total"),
-            l("Cached","缓存"),l("Reasoning","推理"),l("Input estimate","输入估算"),l("Retry extra","重试增量"),
+            l("Cached", "缓存"),
+            l("Reasoning", "推理"),
+            l("Input estimate", "输入估算"),
+            l("Retry extra", "重试增量"),
             t("Latency"),
           ]}
           rows={d.calls.map((c) => [
@@ -228,19 +196,35 @@ function DecisionDetail({ d }: { d: Decision }) {
             num(c.inputTokens),
             num(c.outputTokens),
             num(c.totalTokens) + (c.totalDerived ? " *" : ""),
-            num(c.cachedTokens),num(c.reasoningTokens),num(c.estimatedInput),num(c.retryTokens),
+            num(c.cachedTokens),
+            num(c.reasoningTokens),
+            num(c.estimatedInput),
+            num(c.retryTokens),
             num(c.latencyMs) + " ms",
           ])}
         />
       )}
-      {d.profile&&<details>
-        <summary>{l("Prompt estimate","提示词估算")} · {num(d.profile.estimatedInput)} / {num(d.profile.targetTokens)} · {d.profile.tokenizer}</summary>
-        <small>{l("Excess tokens","超出 Token")} {d.profile.excessTokens}</small>
-        <Table heads={[l("Module","模块"),"Token",l("Trim reason","裁剪原因")]}
-          rows={Array.from(new Set([...Object.keys(d.profile.modules),...Object.keys(d.profile.cuts)])).map(k=>[
-            moduleLabel(k),num(Reflect.get(d.profile!.modules,k)),Reflect.get(d.profile!.cuts,k)??"—"
-          ])}/>
-      </details>}
+      {d.profile && (
+        <details>
+          <summary>
+            {l("Prompt estimate", "提示词估算")} · {num(d.profile.estimatedInput)} /{" "}
+            {num(d.profile.targetTokens)} · {d.profile.tokenizer}
+          </summary>
+          <small>
+            {l("Excess tokens", "超出 Token")} {d.profile.excessTokens}
+          </small>
+          <Table
+            heads={[l("Module", "模块"), "Token", l("Trim reason", "裁剪原因")]}
+            rows={Array.from(
+              new Set([...Object.keys(d.profile.modules), ...Object.keys(d.profile.cuts)]),
+            ).map((k) => [
+              moduleLabel(k),
+              num(Reflect.get(d.profile!.modules, k)),
+              Reflect.get(d.profile!.cuts, k) ?? "—",
+            ])}
+          />
+        </details>
+      )}
       <div className="stats">
         {(
           [
@@ -273,40 +257,43 @@ function DecisionDetail({ d }: { d: Decision }) {
   );
 }
 export function Inspector({ run, game, live }: { run: Run; game: string; live: boolean }) {
-  const base = "runs/" + run.runId,
-    link = "#" + base + "/games";
-  const q = query();
-  const { value: x, status } = useApi<Inspection>(
-    base + "/inspect/" + game + "?" + params(["attempt"]),
+  const { value, status } = useApi<Inspection>(
+    "runs/" + run.runId + "/inspect/" + game + "?summary=1&" + params(["attempt"]),
     live ? 2000 : 0,
-  );
-  if (!x) return status;
-  const { game: g, selected: a } = x;
-  const winningGroup = g.winner === "GOOD" || g.winner === "EVIL" ? g.groupAssignment?.[g.winner] : undefined;
-  const choice = q.get("decision"),
-    filter = q.get("filter");
-  const decisions = x.decisions.filter(
-    (d) =>
-      !filter ||
-      (filter === "fallback"
-        ? d.fallback
-        : filter === "rescue"
-          ? d.rescued
-          : filter === "uncommitted"
-            ? d.commitIndex == null
-            : filter === "retry"
-              ? d.calls.some((c) => c.attemptIndex > 0)
-              : d.errorCategory || d.calls.some((c) => c.errorCategory || c.uncertain)),
   );
   return (
     <>
       {status}
+      {value && <Review run={run} x={value} linked />}
+    </>
+  );
+}
+export function Review({
+  run,
+  x,
+  archive,
+  linked,
+}: {
+  run: Pick<Run, "snapshot" | "runId">;
+  x: Inspection;
+  archive?: string;
+  linked: boolean;
+}) {
+  const { game: g, selected: a } = x,
+    game = g.gameId,
+    base = "runs/" + run.runId,
+    link = "#" + base + "/games",
+    q = query();
+  const winningGroup = g.winner === "GOOD" || g.winner === "EVIL" ? g.groupAssignment?.[g.winner] : undefined;
+  const links = timelineLinks(x);
+  return (
+    <>
       <section className="panel">
         <div className="bar">
           <h2>
             {t("Game Inspector")} · {game}
           </h2>
-          {x.pair && (
+          {linked && x.pair && (
             <a href={link + "/" + x.pair}>
               {t("Paired games")} · {x.pair} →
             </a>
@@ -332,7 +319,7 @@ export function Inspector({ run, game, live }: { run: Run; game: string; live: b
           <span>
             {g.locale} · {name(run.snapshot.scenario)} v{run.snapshot.scenario.version}
           </span>
-          <a href={"#" + base + "/configuration"}>{t("Configuration")} →</a>
+          {linked && <a href={"#" + base + "/configuration"}>{t("Configuration")} →</a>}
         </div>
         <p>
           {t("Rules")} · {g.config?.missions.map((m) => m.teamSize + "/" + m.failsRequired).join(" · ")} (
@@ -405,49 +392,38 @@ export function Inspector({ run, game, live }: { run: Run; game: string; live: b
           {x.timeline.map((e) => (
             <div key={e.position} className={"event " + e.event.kind}>
               <code>{String(e.position + 1).padStart(2, "0")}</code>
-              <div>{eventText(e)}</div>
+              <div>
+                {eventText(e)}
+                {links.get(e.position)?.map((d) => (
+                  <button
+                    key={d.decisionId}
+                    className="eventLink"
+                    onClick={() =>
+                      update({
+                        section: 1,
+                        decision: d.decisionId,
+                        filter: "",
+                        player: "",
+                        role: "",
+                        round: "",
+                        kind: "",
+                        group: "",
+                      })
+                    }
+                  >
+                    #{d.playerId! + 1} ↗
+                  </button>
+                ))}
+              </div>
             </div>
           ))}
         </section>
       ) : (
-        <section className="panel">
-          <Filter
-            id="filter"
-            title={t("Anomaly")}
-            options={["fallback", "rescue", "retry", "error", "uncommitted"]}
-          />
-          <small>
-            {l(
-              "Commit · seat · decision · source · requests · latency. * Derived total.",
-              "提交顺序 · 座位 · 决策 · 来源 · 请求 · 延迟。* 表示推导的总量。",
-            )}
-          </small>
-          {!decisions.length && t("No data")}
-          {decisions.map((d) => (
-            <div key={d.decisionId}>
-              <button
-                className="decision"
-                aria-expanded={choice === d.decisionId}
-                onClick={() => update({ decision: choice === d.decisionId ? "" : d.decisionId })}
-              >
-                <code>{d.commitIndex == null ? t("Uncommitted") : d.commitIndex + 1}</code>
-                <b>{d.playerId == null ? "—" : seat(d.playerId)}</b>
-                <span>{label(d.kind ?? "—")}</span>
-                <span>{label(d.source ?? "—")}</span>
-                <span>
-                  {d.calls.length} · {num(d.latencyMs)} ms
-                </span>
-                <span className="evil">
-                  {[d.fallback && t("fallback"), d.rescued && t("rescue"), d.errorCategory]
-                    .filter(Boolean)
-                    .join(" ")}
-                </span>
-                <b>{choice === d.decisionId ? "−" : "+"}</b>
-              </button>
-              {choice === d.decisionId && <DecisionDetail d={d} />}
-            </div>
-          ))}
-        </section>
+        <Decisions
+          x={x}
+          Usage={Usage}
+          path={archive ? "game-library/" + archive + "/decision" : base + "/inspect/" + game + "/decision"}
+        />
       )}
     </>
   );

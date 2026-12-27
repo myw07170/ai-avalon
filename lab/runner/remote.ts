@@ -1,6 +1,8 @@
 import {estimate} from "./prompt";
 import { randomUUID } from "node:crypto";
-import { createAiClient, type FetchFn } from "@/lib/ai/client";
+import { safeText } from "./trace";
+import {AI_SCHEMAS} from "@/lib/ai/schema";
+import { createAiClient, extractJson, type FetchFn } from "@/lib/ai/client";
 import type { RngFn } from "@/lib/game";
 import type { Model } from "../core/presets";
 import type { TrackedDecision, LlmCall } from "../core/records";
@@ -76,7 +78,13 @@ export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision
     };
     try {
       if(decision.observation.profile && typeof init.body==="string"){
-        const {messages}=JSON.parse(init.body) as {messages:{content:string;reasoning_content?:string}[]};
+        const {messages}=JSON.parse(init.body) as {messages:{role:string;content:string;reasoning_content?:string}[]};
+        const t=decision.trace;
+        if(t){
+          const feedback=safeText(messages.slice(1).filter(m=>m.role==="user").map(m=>m.content),connection);
+          if(!feedback || (t.prompt && messages[0]?.content!==t.prompt.text)){t.redacted=true;t.prompt=null}
+          t.requests.push({attemptIndex:call.attemptIndex,feedback:feedback??[],output:null});
+        }
         // Lab disables Experience, so the first message is the base user prompt.
         call.retryTokens=messages.slice(1).reduce((n,m)=>n+estimate(m.content)+estimate(m.reasoning_content??""),0);
         call.estimatedInput=decision.observation.profile.estimatedInput+call.retryTokens;
@@ -103,6 +111,15 @@ export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision
         const body = JSON.parse(new TextDecoder().decode(bytes));
         observeBody(call, body, connection);
         parsed = typeof body?.choices?.[0]?.message?.content === "string";
+        const t=decision.trace;
+        if(t&&response.ok&&parsed){
+          const data=AI_SCHEMAS[decision.kind].safeParse(extractJson(body.choices[0].message.content));
+          if(data.success){
+            const output=safeText(data.data,connection);
+            if(!output)t.redacted=true;
+            t.requests[call.attemptIndex]!.output=output;
+          }
+        }
       } catch { /* Preserve the original parser's retry behavior. */ }
       call.status = response.ok && parsed ? "completed" : "failed";
       call.errorCategory = !response.ok ? "http_" + response.status : parsed ? null : "invalid_response";

@@ -14,6 +14,8 @@ import { InvalidConfig } from "../core/resolve";
 import type { Resolution } from "../core/resolve";
 import { previewPlan } from "../core/plan";
 
+import {event} from "../core/archive";
+import {actionSchema as action} from "../core/snapshot";
 const terminal = "('completed','failed','cancelled')";
 export function unlocked(m: Manager, id: string, seed: number) {
   return !!m.db.one(
@@ -37,42 +39,13 @@ export function preview(m: Manager, res: Resolution) {
     return protectedSeed ? { ...g, seats: [] } : g;
   });
 }
-const number = z.int().nonnegative(),
-  playerId = number,
-  team = z.array(number);
-const action = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("PROPOSE_TEAM"), playerId, team, statement: z.string() }),
-  z.object({ type: z.literal("SPEAK"), playerId, content: z.string() }),
-  z.object({ type: z.literal("CAST_VOTE"), playerId, approve: z.boolean() }),
-  z.object({ type: z.literal("CAST_MISSION_CARD"), playerId, success: z.boolean() }),
-  z.object({ type: z.literal("ASSASSINATE"), playerId, targetId: number }),
-]);
-const event = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("GAME_STARTED"), playerCount: number }),
-  z.object({ kind: z.literal("LEADER_CHANGED"), leaderId: number, missionIndex: number }),
-  z.object({ kind: z.literal("TEAM_PROPOSED"), leaderId: number, team, attempt: number }),
-  z.object({ kind: z.literal("SPEECH"), seq: number, playerId }),
-  z.object({
-    kind: z.literal("VOTE_RESOLVED"),
-    approved: z.boolean(),
-    votes: z.record(z.string().regex(/^\d+$/), z.boolean()),
-    rejectCount: number,
-  }),
-  z.object({
-    kind: z.literal("MISSION_RESOLVED"),
-    missionIndex: number,
-    succeeded: z.boolean(),
-    failCount: number,
-  }),
-  z.object({ kind: z.literal("ASSASSINATION"), assassinId: number, targetId: number, hit: z.boolean() }),
-  z.object({ kind: z.literal("GAME_OVER"), winner: z.string(), reason: z.string() }),
-]);
+const number = z.int().nonnegative(), playerId=number;
 function publicEvent(e: AttemptEvent, visible: boolean) {
   const value = event.parse(e.event);
   if (!visible && value.kind === "ASSASSINATION") return null;
   return { ...e, event: value };
 }
-function projectDecision(
+export function projectDecision(
   id: string,
   d: LabDecision,
   visible: boolean,

@@ -1,3 +1,4 @@
+import {traceCollector,safeText} from "./trace";
 import {preparePrompt} from "./prompt";
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldTurn } from "node:timers/promises";
@@ -27,12 +28,13 @@ export interface RunControl {
 const utc = () => new Date().toISOString();
 
 async function play(game: PlannedGame, sink: GameSink, control: RunControl,
-  queue: ProviderQueue, connection?: Connection) {
+  queue: ProviderQueue, resolution:Resolution, connection?: Connection) {
   const attempt = randomUUID();
   if (!sink.begin(game, attempt)) return;
   const local = new AbortController();
   const signal = AbortSignal.any([control.signal, local.signal]);
   setMaxListeners(0, signal);
+  const collector=resolution.snapshot.experiment.traceDetailLevel==="detailed"?traceCollector(game,resolution,connection):undefined;
   const current = new Map<number, TrackedDecision>();
   const injected=new WeakMap<TrackedDecision,ReturnType<typeof preparePrompt>["memoryStats"]>();
   const changes = new Map<string, TrackedDecision>();
@@ -88,6 +90,7 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
       const model = game.modelFor(id);
       const prepared=preparePrompt(req,game.promptFor(id));
       d.observation.profile=prepared.profile;
+      collector?.start(d,state,req,prepared);
       injected.set(d,prepared.memoryStats);
       const h=d.observation.history;
       if(h){
@@ -98,12 +101,14 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
         h.compressionRatio=1-h.injectedHistoryChars/h.originalHistoryChars;
         h.budgetTruncated ||= prepared.history.budgetTruncated;
       }
+      if(collector) flush();
       const started = performance.now();
       const task = connection ? queue.use(signal, () => {
         const client = remoteClient(model, rng, d, connection, signal, sink, control.stop, pending, queue,prepared.text);
         return client.decide({ ...req, maxRetries: model.maxRetries });
       }) : createMockAiClient(rng).decide({ ...req, maxRetries: 0 });
       const tracked = task.then(answer => {
+        collector?.answer(d,answer);
         // The orchestrator can only further restrict feedback from this final visible set.
         if(!prepared.reviewable && answer.memoryUpdate?.predictionFeedback) delete answer.memoryUpdate.predictionFeedback;
         d.fallback = answer.fallback;
@@ -162,12 +167,14 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
         },
         onDecisionPrepared(record) {
           const d = record.auto ? start(record.playerId, record.kind, true) : current.get(record.playerId)!;
+          if(record.auto) collector?.start(d,state);
+          if(d.trace)d.trace.status="prepared";
           d.preparedAt ??= utc();
           Object.assign(d, { fallback: record.fallback, rescued: record.rescued,
             legalityChecked: !record.auto, latencyMs: record.latencyMs });
           track(d);
           // Other seats in this batch can still be waiting on the provider when the process stops.
-          if (connection && current.size>1) flush();
+          if (collector || (connection && current.size>1)) flush();
         },
         onDecision(record) { submitting = record; },
         onState(next) {
@@ -179,7 +186,7 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
           d.finishedAt = utc();
           d.committedAction = submitting.action;
           if (connection) {
-            try { connection.assertSafe(d.committedAction); }
+            try { if(!safeText(d.committedAction,connection)) throw new Error("Unsafe action"); }
             catch {
               const action = structuredClone(submitting.action);
               if ("content" in action) action.content = "[redacted]";
@@ -187,7 +194,9 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
               d.committedAction = action;
             }
           }
+          collector?.commit(d,submitting);
           track(d);
+          if(collector)flush();
           current.delete(d.playerId);
           submitting = undefined;
         },
@@ -206,6 +215,7 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
     if (current.size) await yieldTurn();
     for (const d of current.values()) {
       d.status = status === "completed" ? "failed" : status;
+      if(d.trace)d.trace.status=d.preparedAt || status==="cancelled" ? "discarded" : status==="interrupted"?"interrupted":"failed";
       d.finishedAt = utc();
       d.errorCategory ??= reason;
       track(d);
@@ -224,7 +234,7 @@ export async function executeExperiment(resolution: Resolution, sink: GameSink, 
       while (!control.signal.aborted && !control.pausing()) {
         const item = games.next();
         if (item.done) break;
-        await play(item.value, sink, control, queue, connection);
+        await play(item.value, sink, control, queue, resolution, connection);
         await yieldTurn();
       }
     } catch { control.stop("storage_error"); }

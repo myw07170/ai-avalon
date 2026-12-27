@@ -13,7 +13,7 @@ import {
 import { InvalidConfig } from "../core/resolve";
 import { Queries } from "./queries";
 
-const infoFields = `runId,experimentId,sourceId,name,status,reason,executionMode,experimentMode,models,gameCount,pairCount,
+const infoFields = `runId,experimentId,coalesce(sourceId,(SELECT original FROM run_lineage WHERE child=r.runId)) sourceId,name,status,reason,executionMode,experimentMode,models,gameCount,pairCount,
   concurrency,maxApiCalls,createdAt,startedAt,finishedAt,elapsedMs,
   (SELECT count(*) FROM games WHERE runId=r.runId AND status='completed') AS completed,
   (SELECT count(*) FROM games WHERE runId=r.runId AND status='failed') AS failed,
@@ -83,7 +83,7 @@ export class Reports extends Queries {
   view(id: string) {
     const run = this.details(id);
     const { groupA, groupB, experiment } = run.snapshot;
-    return { ...run, diff: groupB ? groupDiff(groupA, groupB, experiment.expectedDifferences ?? []) : [] };
+    return { ...run, sourceAvailable:!!run.sourceId&&!!this.db.one("SELECT 1 FROM runs WHERE runId=?",run.sourceId), diff: groupB ? groupDiff(groupA, groupB, experiment.expectedDifferences ?? []) : [] };
   }
   get(id: string) {
     const row = this.db.one<Row>("SELECT " + infoFields + " FROM runs r WHERE runId=?", id);
@@ -97,7 +97,7 @@ export class Reports extends Queries {
       gitCommit: string | null;
       dirty: number | null;
       build: string;
-      schemaVersion: 1 | 2 | 3 | 4;
+      schemaVersion: 1 | 2 | 3 | 4 | 5;
       rng: string;
       reserved: number;
     }>("SELECT snapshot,schemaVersion,rng,gitCommit,dirty,build,reserved FROM runs WHERE runId=?", id)!;

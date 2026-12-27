@@ -766,6 +766,11 @@ export function Setup({
             )}
           </div>
         </div>
+        <Select label={l("Trace detail level","决策采集级别")} value={draft.traceDetailLevel ?? "basic"} onChange={v=>patch({traceDetailLevel:v as Experiment["traceDetailLevel"]})}>
+          <option value="basic">{l("Basic · lightweight traces","基础 · 轻量观测")}</option>
+          <option value="detailed">{l("Detailed · private snapshots","详细 · 含私人快照")}</option>
+        </Select>
+        <small>{l("Detailed stores seat views, prompts, responses and private memory locally. It needs more disk space and makes no extra model calls.","详细模式在本地保存座位视图、提示词、输出和私人记忆，磁盘占用较高，不增加模型请求。")}</small>
         {draft.executionMode === "mock" ? (
           <p>{t("Offline simulation · Verify your workflow without measuring model ability.")}</p>
         ) : (

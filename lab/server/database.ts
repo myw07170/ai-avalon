@@ -105,7 +105,7 @@ CREATE TABLE evaluation_pairs (
 CREATE TABLE exports (exportId TEXT PRIMARY KEY, status TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX decisions_attempt ON decisions(gameAttemptId);
 PRAGMA user_version=3;`;
-const migrations = [schemaV1,schemaV2,schemaV3,`
+export const schemaV4 = `
 -- Preserve the pre-profiler result before Research rebuilds its versioned cache.
 CREATE TABLE evaluations_v3 AS SELECT * FROM evaluations WHERE status='ready';
 CREATE TABLE evaluation_pairs_v3 AS SELECT * FROM evaluation_pairs WHERE runId IN (SELECT runId FROM evaluations_v3);
@@ -114,6 +114,31 @@ ALTER TABLE llm_calls ADD COLUMN cachedTokens INTEGER;
 ALTER TABLE llm_calls ADD COLUMN reasoningTokens INTEGER;
 ALTER TABLE llm_calls ADD COLUMN estimatedInput INTEGER;
 ALTER TABLE llm_calls ADD COLUMN retryTokens INTEGER;
+PRAGMA user_version=4;`;
+const migrations = [schemaV1,schemaV2,schemaV3,schemaV4,`
+CREATE TABLE game_library (
+ archiveId TEXT PRIMARY KEY,runId TEXT NOT NULL,gameId TEXT NOT NULL,gameAttemptId TEXT,seed INTEGER,
+ experimentId TEXT,name TEXT,mode TEXT,execution TEXT,level TEXT,finishedAt TEXT,playerCount INTEGER,
+ locale TEXT,roles TEXT,models TEXT,harnesses TEXT,winner TEXT,reason TEXT,rounds INTEGER,decisions INTEGER,
+ calls INTEGER,tokens INTEGER,known INTEGER,estimated INTEGER,duration INTEGER,source INTEGER NOT NULL,
+ UNIQUE(runId,gameId)
+);
+CREATE INDEX library_date ON game_library(finishedAt DESC,archiveId);
+CREATE INDEX library_experiment ON game_library(experimentId,execution);
+CREATE TABLE game_archives(archiveId TEXT PRIMARY KEY REFERENCES game_library ON DELETE CASCADE, data BLOB NOT NULL);
+CREATE TABLE library_exclusions(archiveId TEXT PRIMARY KEY REFERENCES game_library ON DELETE CASCADE);
+CREATE TABLE game_annotations(archiveId TEXT PRIMARY KEY REFERENCES game_library ON DELETE CASCADE,
+ favorite INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '');
+CREATE TABLE game_tags(archiveId TEXT REFERENCES game_library ON DELETE CASCADE,tag TEXT,PRIMARY KEY(archiveId,tag));
+CREATE INDEX library_tag ON game_tags(tag);
+CREATE TABLE trace_blobs(hash TEXT PRIMARY KEY,data BLOB NOT NULL);
+CREATE TABLE decision_snapshots(runId TEXT,gameId TEXT,attempt TEXT,decisionId TEXT,status TEXT,playerId INTEGER,
+ observation TEXT REFERENCES trace_blobs,privateState TEXT REFERENCES trace_blobs,prompt TEXT REFERENCES trace_blobs,
+ config TEXT REFERENCES trace_blobs,data TEXT,capabilities TEXT,PRIMARY KEY(runId,gameId,attempt,decisionId));
+CREATE TABLE export_runs(exportId TEXT REFERENCES exports ON DELETE CASCADE,runId TEXT,PRIMARY KEY(exportId,runId));
+CREATE INDEX exports_run ON export_runs(runId);
+CREATE TABLE cleanup_jobs(exportId TEXT PRIMARY KEY,files TEXT);
+CREATE TABLE run_lineage(child TEXT PRIMARY KEY REFERENCES runs ON DELETE CASCADE,original TEXT);
 `];
 
 export const now = () => new Date().toISOString();

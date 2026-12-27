@@ -69,6 +69,18 @@ try {
   assert.equal((await request(base + "/evaluation/pairs?limit=10")).nextCursor, 10);
   assert.equal((await request(base + "/evaluation/quality")).paired, 100);
   assert.equal((await request(base + "/evaluation/observations")).length, 3);
+  {
+  const pageStarted=performance.now();
+  const library=await request("game-library?page=9");
+  assert.equal(library.total,200);
+  assert.equal(library.items.length,20);
+  console.log("Library page ms",Math.round(performance.now()-pageStarted));
+  const selection=await request("game-library/select",{execution:"mock"});
+  assert.equal(selection.total,200);
+  const marked=await request("game-library/batch",{selection:{token:selection.token,exclude:[selection.ids[0]]},op:"edit",annotations:{favorite:true}});
+  assert.equal(marked.updated,199);
+  assert.equal((await request("game-library?favorite=1")).total,199);
+  }
   const { exportId } = await request("exports", {
     format: "bundle",
     language: "zh",
@@ -121,6 +133,16 @@ try {
       cpSync(join(dir, name), join(cache, name));
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(origin + "/#game-library");
+    await page.locator(".gameRow").first().waitFor();
+    assert.equal(await page.locator(".gameRow").count(),20);
+    await page.getByRole("button",{name:"全选筛选结果"}).click();
+    await page.getByText("已选择 · 200").waitFor();
+    await page.getByRole("button",{name:"下一页"}).click();
+    await page.locator(".gameRow input").first().uncheck();
+    await page.getByText("已选择 · 199").waitFor();
+    await page.getByRole("button",{name:"上一页"}).click();
+    await page.waitForFunction(()=>document.querySelectorAll(".gameRow input:checked").length===20);
     await page.goto(origin + "/#" + base + "/results?view=2");
     await page.locator(".pairline").first().waitFor();
     assert.equal(await page.locator(".pairline").count(), 12);

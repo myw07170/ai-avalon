@@ -1,12 +1,16 @@
 # AI Avalon Lab
 
-[Token 分析与四组离线基准](../docs/lab/token-analysis.md) · [分析和单局检查](../docs/lab/analysis.md) · [跨运行比较](../docs/lab/compare.md) · [Phase 5 检查清单](../docs/lab/phase-5-checklist.md)
+[Game Library 与 Decision Inspector](../docs/lab/game-library.md) · [Token 分析与四组离线基准](../docs/lab/token-analysis.md) · [分析和单局检查](../docs/lab/analysis.md) · [跨运行比较](../docs/lab/compare.md) · [Phase 5 检查清单](../docs/lab/phase-5-checklist.md)
 
 本地双语研究工作台。支持 Self-play、Harness vs Harness 和 Model vs Model 的批量执行、监控、暂停恢复、取消、中断续跑、逐决策观测及跨 Run 用量查询。默认离线 Mock。打开网页、保存和预览都不会触发模型调用。
 
 **首次运行**　打开 Dashboard → Reflection Comparison → Start Experiment。核对 10 个种子、20 局及 Mock 后确认。运行和历史结果见 Runs。详见[实验运行指南](../docs/lab/running-experiments.md)。
 
 [配置操作手册](../docs/lab/presets.md) · [评价规范](../docs/lab/evaluation.md) · [数据契约](../docs/lab/data-model.md)
+
+## 对局历史与决策检查
+
+Game Library 自动收录有效终局。默认 basic 只做轻量观测。若需检查私人记忆、Prompt 和模型显式理由，请在实验配置中选择 detailed。首次升级到 SQLite v5 前停服备份整个 `lab-data/`。详见[归档、权限与删除指南](../docs/lab/game-library.md)。
 
 ## 评价与研究导出
 

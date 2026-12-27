@@ -103,7 +103,7 @@ export function preparePrompt(req: Request, input?: LabPromptConfig) {
     const prior = personal?.reflection?.prior;
     const reviewable = !!parts.reflection && !!prior && canReview(prior, view, history.visible);
     return {
-      text,
+      text, parts,
       modules,
       history,
       reviewable,
@@ -184,6 +184,7 @@ export function preparePrompt(req: Request, input?: LabPromptConfig) {
   return {
     text,
     profile,
+    parts: current.parts,
     reviewable,
     history,
     injectedHistoryChars: current.injectedHistoryChars,

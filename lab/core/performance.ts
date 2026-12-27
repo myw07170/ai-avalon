@@ -55,7 +55,7 @@ export class Rows {
   }
 }
 const endings = { ASSASSINATION_MISS: "GOOD", ASSASSINATION_HIT: "EVIL", THREE_MISSIONS: "EVIL", REJECT_LIMIT: "EVIL" };
-export function validGame(g: GameInput) {
+export function validGame(g: Pick<GameInput,"status"|"winner"|"winReason"> & {attempts:Pick<GameInput["attempts"][number],"status"|"winner"|"winReason">[]}) {
   const end = g.attempts.find((a) => a.status === "completed");
   return (
     g.status === "completed" &&

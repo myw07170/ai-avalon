@@ -5,11 +5,14 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync,mkdtempSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Database,schemaV1,schemaV2,schemaV3 } from "../server/database";
+import { Database,schemaV1,schemaV2,schemaV3,schemaV4 } from "../server/database";
 import { Manager } from "../server/manager";
 import { providerContext } from "../server/providers";
 import { resolveExperiment } from "../core/resolve";
 import { builtins } from "../config/builtins";
+
+import {exportGame,importGame} from '../server/exchange';
+import {backfill,libraryPage} from "../server/library-index";
 
 function fixture() {
   const root=mkdtempSync(join(tmpdir(),"lab-upgrade-"));
@@ -19,6 +22,66 @@ function fixture() {
   sqlite.exec(schemaV1);
   return {root,path,sqlite};
 }
+
+it("backfills v4 in restartable batches and rejects conflicting or ambiguous completions",()=>{
+  const {root,sqlite}=fixture();
+  sqlite.exec(schemaV2+schemaV3+schemaV4);
+  const run=randomUUID();
+  const frozen=structuredClone(resolveExperiment(builtins,{...builtins.experiments[0],seedCount:70}).snapshot);
+  delete frozen.experiment.traceDetailLevel;
+  sqlite.prepare("INSERT INTO experiments VALUES(?,?,?,?)").run(frozen.experiment.id,"old","then","start");
+  sqlite.prepare("INSERT INTO runs(runId,experimentId,status,schemaVersion,snapshot) VALUES(?,?,'cancelled',4,?)")
+    .run(run,frozen.experiment.id,JSON.stringify(frozen));
+  const first=frozen.experiment.seedStart;
+  for(let i=0;i<70;i++){
+    const key="game-"+(first+i)+"-1";
+    sqlite.prepare("INSERT INTO games(runId,gameId,seed,status,winner,winReason) VALUES(?,?,?,'completed',?,'THREE_MISSIONS')")
+      .run(run,key,first+i,i===66?"GOOD":"EVIL");
+    const add=sqlite.prepare("INSERT INTO game_attempts(gameAttemptId,runId,gameId,status) VALUES(?,?,?,?)");
+    add.run("attempt-"+i,run,key,i===67?"interrupted":"completed");
+    if(i===68)add.run("duplicate",run,key,"completed");
+    if(i===69)sqlite.prepare("INSERT INTO game_events VALUES('attempt-69',0,?,?)")
+      .run(JSON.stringify({kind:"GAME_OVER",winner:"GOOD",reason:"ASSASSINATION_MISS"}),run);
+  }
+  sqlite.close();
+  try{
+    const db=new Database(root);
+    try{
+      db.write("CREATE TRIGGER backfill_stop BEFORE INSERT ON game_library WHEN NEW.gameAttemptId='attempt-64' BEGIN SELECT RAISE(ABORT,'stop'); END");
+      expect(()=>backfill(db)).toThrow();
+      expect(libraryPage(db,{}).total).toBe(64);
+      db.write("DROP TRIGGER backfill_stop");
+    }finally{db.close()}
+    const again=new Database(root);
+    try{
+      backfill(again);backfill(again);
+      expect(libraryPage(again,{level:"basic"}).total).toBe(66);
+      expect(again.one("SELECT count(*) n FROM games")).toEqual({n:70});
+      expect(again.one("SELECT snapshot FROM runs")).toEqual({snapshot:JSON.stringify(frozen)});
+      expect(again.one("PRAGMA integrity_check")).toEqual({integrity_check:"ok"});
+    }finally{again.close()}
+  }finally{rmSync(root,{recursive:true,force:true})}
+});
+
+it("keeps unknown v1 attempt and decision information absent in exchanged reviews",async()=>{
+  const {root,sqlite}=fixture();
+  const id=randomUUID();
+  const snapshot=resolveExperiment(builtins,{...builtins.experiments[0],seedStart:1000,seedCount:1}).snapshot;
+  const time="2026-01-01T00:00:00.000Z";
+  sqlite.prepare("INSERT INTO experiments VALUES(?,?,?,?)").run(snapshot.experiment.id,"legacy",time,"start");
+  sqlite.prepare(`INSERT INTO runs(runId,experimentId,snapshot,models,name,gameCount,pairCount,status,createdAt,build,schemaVersion,reserved)
+    VALUES(?,?,?,'[]','legacy',1,0,'failed',?,'legacy-build',1,0)`).run(id,snapshot.experiment.id,JSON.stringify(snapshot),time);
+  sqlite.prepare("INSERT INTO games(runId,gameId,status,seed,opening,winner,winReason) VALUES(?,'game-1000-1','completed',1000,'{}','EVIL','REJECT_LIMIT')").run(id);
+  sqlite.close();
+  const m=new Manager(root,()=>builtins,providerContext(join(root,"none")));
+  try{
+    const item=m.library.list({}).items[0]!;
+    expect(item).toMatchObject({gameAttemptId:null,decisions:null,calls:null});
+    const data=exportGame(m,item.archiveId,false);
+    expect(data.archive.review.selected).toBeNull();
+    expect(importGame(m,JSON.parse(JSON.stringify(data)))).toBe("skipped");
+  }finally{await m.close();rmSync(root,{recursive:true,force:true})}
+});
 
 it("upgrades v3 without losing observations or evaluations",()=>{
   const {root,sqlite}=fixture();
@@ -31,7 +94,7 @@ it("upgrades v3 without losing observations or evaluations",()=>{
   try{
     const db=new Database(root);
     try{
-      expect(db.one("PRAGMA user_version")).toEqual({user_version:4});
+      expect(db.one("PRAGMA user_version")).toEqual({user_version:5});
       expect(db.one("SELECT experimentId FROM experiments")).toEqual({experimentId:"legacy"});
       expect(db.one("SELECT data FROM evaluations_v3")).toEqual({data:"{}"});
       expect(db.one("SELECT seed FROM evaluation_pairs_v3")).toEqual({seed:42});
@@ -59,7 +122,7 @@ it("upgrades v1 in place without fabricating observations or changing the histor
     for(let i=0;i<2;i++){
       const m=new Manager(root,()=>builtins,providerContext(join(root,"none")));
       try {
-        expect(m.db.one("PRAGMA user_version")).toEqual({user_version:4});
+        expect(m.db.one("PRAGMA user_version")).toEqual({user_version:5});
         expect(m.records(id,"calls").items[0]?.parseStatus).toBeNull();
         expect(m.records(id,"calls").items[0]?.cachedTokens).toBeNull();
         expect(m.db.all("PRAGMA foreign_key_check")).toEqual([]);
@@ -97,7 +160,7 @@ it("adds v3 to a v2 store atomically and preserves original submission relations
     }finally{check.close();}
     const db=new Database(root);
     try{
-      expect(db.one("PRAGMA user_version")).toEqual({user_version:4});
+      expect(db.one("PRAGMA user_version")).toEqual({user_version:5});
       expect(db.one("SELECT experimentId FROM experiments")).toEqual({experimentId:"existing"});
       expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
     }finally{db.close();}

@@ -73,9 +73,9 @@ export class Telemetry implements GameSink {
       status=excluded.status,commitIndex=excluded.commitIndex,data=excluded.data`,
       d.decisionId,d.gameAttemptId,d.playerId,d.kind,d.status,d.commitIndex,JSON.stringify(d),this.id);
     const {history,memory,experience} = observation;
-    this.db.write(`INSERT INTO harness_observations VALUES(?,?,?,?) ON CONFLICT(decisionId) DO UPDATE SET
-      history=excluded.history,memory=excluded.memory,experience=excluded.experience`, d.decisionId,
-      history && JSON.stringify(history),memory && JSON.stringify(memory),experience && JSON.stringify(experience));
+    this.db.write(`INSERT INTO harness_observations VALUES(?,?,?,?,?) ON CONFLICT(decisionId) DO UPDATE SET
+      history=excluded.history,memory=excluded.memory,experience=excluded.experience,profile=excluded.profile`, d.decisionId,
+      history && JSON.stringify(history),memory && JSON.stringify(memory),experience && JSON.stringify(experience),observation.profile?JSON.stringify(observation.profile):null);
   }
   private append(attempt:string, {decisions,events,offset,result}:Changes) {
     for (const d of decisions) this.decision(d);
@@ -94,8 +94,8 @@ export class Telemetry implements GameSink {
           SELECT 1 FROM game_attempts WHERE gameAttemptId=? AND gameId=? AND runId=runs.runId AND status='running'
         )`, this.elapsed(),this.id,d.gameAttemptId,d.gameId)) return false;
       this.decision({...d,attempts:c.attemptIndex+1});
-      this.db.write(`INSERT INTO llm_calls(callId,runId,decisionId,attemptIndex,providerProfileId,requestedModel,startedAt,status)
-        VALUES(?,?,?,?,?,?,?,'running')`, c.callId,this.id,c.decisionId,c.attemptIndex,c.providerProfileId,c.requestedModel,c.startedAt!);
+      this.db.write(`INSERT INTO llm_calls(callId,runId,decisionId,attemptIndex,providerProfileId,requestedModel,startedAt,estimatedInput,retryTokens,status)
+        VALUES(?,?,?,?,?,?,?,?,?,'running')`, c.callId,this.id,c.decisionId,c.attemptIndex,c.providerProfileId,c.requestedModel,c.startedAt!,c.estimatedInput??null,c.retryTokens??null);
       return true;
     });
   }
@@ -104,8 +104,8 @@ export class Telemetry implements GameSink {
   }
   finish(c: LlmCall) {
     this.db.write(`UPDATE llm_calls SET actualModel=?,finishedAt=?,latencyMs=?,status=?,errorCategory=?,
-      inputTokens=?,outputTokens=?,totalTokens=?,totalDerived=?,usageComplete=? WHERE callId=? AND status='running'`, c.actualModel,c.finishedAt!,
-      c.latencyMs,c.status,c.errorCategory,c.inputTokens,c.outputTokens,c.totalTokens,Number(c.totalDerived),Number(c.inputTokens!==null && c.outputTokens!==null && c.totalTokens!==null),c.callId);
+      cachedTokens=?,reasoningTokens=?,inputTokens=?,outputTokens=?,totalTokens=?,totalDerived=?,usageComplete=? WHERE callId=? AND status='running'`, c.actualModel,c.finishedAt!,
+      c.latencyMs,c.status,c.errorCategory,c.cachedTokens??null,c.reasoningTokens??null,c.inputTokens,c.outputTokens,c.totalTokens,Number(c.totalDerived),Number(c.inputTokens!==null && c.outputTokens!==null && c.totalTokens!==null),c.callId);
   }
   end(game: PlannedGame, attempt: string, state: GameState, targets: number[] | null, status: AttemptStatus, reason: string | null, changes: Changes) {
     const {gameId, pairId} = game.preview;

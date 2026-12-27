@@ -215,6 +215,8 @@ export function discardChanges() {
 
 export function differenceLabel(path: string) {
   const fields: Record<string, string> = {
+    "prompt.expression": l("Prompt expression","表达策略"),
+    "prompt.contextStrategy":l("Context strategy","上下文策略"),
     "context.includePersona": t("Persona"),
     "context.includePerspective": t("Perspective"),
     "context.history.strategy": t("History"),

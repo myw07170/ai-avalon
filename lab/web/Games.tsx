@@ -1,5 +1,6 @@
 import type { Inspection, searchGames } from "../server/inspect";
 import type { Run } from "./Runs";
+import {moduleLabel} from "./PromptEditor";
 import { Select, ModelDetails } from "./shared";
 import { name, label, t, l } from "./i18n";
 import {
@@ -209,6 +210,7 @@ function DecisionDetail({ d }: { d: Decision }) {
             t("Input"),
             t("Output"),
             t("Total"),
+            l("Cached","缓存"),l("Reasoning","推理"),l("Input estimate","输入估算"),l("Retry extra","重试增量"),
             t("Latency"),
           ]}
           rows={d.calls.map((c) => [
@@ -226,10 +228,19 @@ function DecisionDetail({ d }: { d: Decision }) {
             num(c.inputTokens),
             num(c.outputTokens),
             num(c.totalTokens) + (c.totalDerived ? " *" : ""),
+            num(c.cachedTokens),num(c.reasoningTokens),num(c.estimatedInput),num(c.retryTokens),
             num(c.latencyMs) + " ms",
           ])}
         />
       )}
+      {d.profile&&<details>
+        <summary>{l("Prompt estimate","提示词估算")} · {num(d.profile.estimatedInput)} / {num(d.profile.targetTokens)} · {d.profile.tokenizer}</summary>
+        <small>{l("Excess tokens","超出 Token")} {d.profile.excessTokens}</small>
+        <Table heads={[l("Module","模块"),"Token",l("Trim reason","裁剪原因")]}
+          rows={Array.from(new Set([...Object.keys(d.profile.modules),...Object.keys(d.profile.cuts)])).map(k=>[
+            moduleLabel(k),num(Reflect.get(d.profile!.modules,k)),Reflect.get(d.profile!.cuts,k)??"—"
+          ])}/>
+      </details>}
       <div className="stats">
         {(
           [

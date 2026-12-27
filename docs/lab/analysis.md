@@ -1,5 +1,7 @@
 # Results 与单局检查指南
 
+**[Token Analysis](token-analysis.md)** 在现有视图末尾，链接参数为 `view=7`。查看模块和各动作开销时先核对实际用量覆盖率与估算样本数，再切换轮次和角色。Mock 只能分析提示词估算。
+
 [实验操作](running-experiments.md) · [指标和算法](evaluation.md) · [跨实验比较](compare.md) · [导出](exports.md)
 
 ## 从运行进入结果

@@ -1,6 +1,7 @@
 import { checkConfig, createConfig } from "@/lib/game";
 import { resolveHarnessConfig } from "@/lib/ai/harness/config";
 import { providers } from "../config/builtins";
+import {resolvePrompt} from "./policy";
 import { immutable, schemas, type Catalog, type Group, type Harness, type Model, type ProviderStatus } from "./presets";
 
 export type Difference = {
@@ -20,7 +21,7 @@ function resolveGroup(catalog: Catalog, group: Group, path: string) {
   const resolved = resolveHarnessConfig({ context: h.context, memory: h.memory, experience: h.experience });
   const harness: Harness = { ...h, context: resolved.context,
     memory: { ...resolved.memory, reflection: resolved.memory.reflection ?? "none" } };
-  return { harness, model, provider: { ...provider } };
+  return { harness: h.prompt ? schemas.harnesses.parse(harness) : harness, model, provider: { ...provider } };
 }
 export type ResolvedGroup = ReturnType<typeof resolveGroup>;
 export function settings(h: Harness) {
@@ -44,6 +45,7 @@ export function compare(a: ResolvedGroup, b: ResolvedGroup, expected: string[]) 
     }
   }
   visit(settings(a.harness), settings(b.harness), "");
+  visit(resolvePrompt(a.harness.prompt),resolvePrompt(b.harness.prompt),"prompt");
   visit(parameters(a.model), parameters(b.model), "model");
   for (const item of ["model", "harness"] as const) {
     for (const key of ["name", "description", "id", "version"] as const)
@@ -65,6 +67,9 @@ export function resolveExperiment(catalog: Catalog, input: unknown, statuses: Pr
   // Missing fields in a frozen run mean provider defaults and the original shared concurrency.
   // Apply today's defaults only to new runs, including starts from older saved presets.
   if (source === "preset") {
+    for(const group of [groupA,groupB]) if(group){
+      group.harness=schemas.harnesses.parse({...group.harness,prompt:resolvePrompt(group.harness.prompt)});
+    }
     if (experiment.executionMode === "remote") experiment.requestConcurrency ??= scenario.playerCount;
     else delete experiment.requestConcurrency;
     for (const group of [groupA, groupB]) {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {promptSchema} from "./policy";
 import { checkConfig, createConfig, isPlayablePlayerCount, ROLE_ORDER } from "@/lib/game";
 import { historyConfigSchema, memoryConfigSchema } from "@/lib/ai/harness/config";
 import { experienceConfigSchema } from "@/lib/ai/harness/experience/model";
@@ -16,6 +17,7 @@ export type Provider = z.infer<typeof providerSchema>;
 export type ProviderStatus = Provider & { keyConfigured: boolean; addressConfigured: boolean };
 
 const harness = z.strictObject({
+  prompt: promptSchema.optional(),
   ...base,
   context: z.strictObject({
     includePersona: z.boolean(), includePerspective: z.boolean(), history: historyConfigSchema,
@@ -60,7 +62,7 @@ const experiment = z.strictObject({
   concurrency: z.int().positive(), maxApiCalls: z.int().positive(),
   hypothesis: z.string().max(2000).optional(),
   researchQuestion: z.string().max(2000).optional(),
-  expectedDifferences: z.array(z.string().max(80).regex(/^[a-zA-Z]+(?:\.[a-zA-Z]+)*$/)).max(64).optional(),
+  expectedDifferences: z.array(z.string().max(128).regex(/^[a-zA-Z]+(?:\.[a-zA-Z_]+)*$/)).max(256).optional(),
   requestConcurrency: z.int().min(1).max(256).optional(),
 }).superRefine((e, ctx) => {
   const single = e.experimentMode === "self_play";

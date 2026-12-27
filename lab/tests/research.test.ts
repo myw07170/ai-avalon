@@ -76,6 +76,9 @@ it("compares frozen snapshots, protects files and escapes both report languages"
   const read = (name: string) => readFileSync(join(dir, name), "utf8");
   expect(read("runs.csv")).toContain("'=HYPERLINK");
   expect(read("comparison.csv")).toContain(b);
+  expect(read("token_analysis.csv")).toContain("o200k_base");
+  expect(read("token_modules.csv")).toContain("identity");
+  expect(read("token_comparison.csv")).toContain("all/all/meanBase");
   expect(read("decisions.csv")).not.toContain("committedAction");
   expect(read("metrics.csv")).toContain("G10");
   await expect(manager.exports.file(job.exportId, "../x")).rejects.toThrow();

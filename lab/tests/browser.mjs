@@ -121,6 +121,15 @@ try {
   await field("Name").fill("Custom harness");
   assert.equal(await field("Preset ID").count(), 0);
   await field("Memory").selectOption("hybrid");
+  await field("Prompt expression").selectOption("compact");
+  await field("Context strategy").selectOption("action_aware");
+  await field("Target tokens").fill("4021");
+  await click("Reset action");
+  assert.equal(await field("Target tokens").inputValue(),"4500");
+  await field("Target tokens").fill("4200");
+  await page.setViewportSize({width:360,height:780});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.setViewportSize({width:1440,height:940});
   await click("Save Preset");
   await show("Custom harness");
   const downloadPromise = page.waitForEvent("download");
@@ -128,6 +137,7 @@ try {
   const download = await downloadPromise;
   const json = readFileSync(await download.path(), "utf8");
   assert.equal(JSON.parse(json).memory.strategy, "hybrid");
+  assert.equal(JSON.parse(json).prompt.actionPolicies.TEAM_PROPOSAL.targetTokens,4200);
   page.once("dialog", (d) => d.accept());
   await click("Delete");
   await page.getByText("Custom harness", { exact: true }).first().waitFor({ state: "detached" });
@@ -136,6 +146,11 @@ try {
     .setInputFiles({ name: "custom.json", mimeType: "application/json", buffer: Buffer.from(json) });
   await show("Custom harness");
   await image("presets");
+  await click("Edit");
+  assert.equal(await field("Target tokens").inputValue(),"4200");
+  await click("Reset all actions");
+  await click("Save as copy");
+  await show("Custom harness copy");
   await click("Dashboard");
   page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: /Reflection Comparison/ }).click();
@@ -199,9 +214,15 @@ try {
     "Efficiency",
     "Harness telemetry",
     "Data quality",
+    "Token Analysis",
     "Paired Analysis",
   ]) {
     await click(section);
+    if(section==="Token Analysis"){
+      await page.locator(".questPlot").waitFor();
+      await field("Break down by").selectOption("role");
+      await image("token-analysis");
+    }
     await page.locator(".research section.panel").waitFor();
   }
   await page.locator(".pairline").first().waitFor();
@@ -293,6 +314,7 @@ try {
   await choose.nth(1).check();
   await click("Compare runs");
   await show("Configuration differences");
+  await field("Break down by").selectOption("modules");
   await image("compare");
   await page.reload();
   await show("Configuration differences");
@@ -351,6 +373,9 @@ try {
   await page.keyboard.press("Tab");
   assert(await page.evaluate(() => document.activeElement.matches(":focus-visible")));
   await image("mobile-results");
+  await field("Analysis view").selectOption("7");
+  await page.locator(".questPlot").waitFor();
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await field("Analysis view").selectOption("2");
   await page.locator(".pairline").first().waitFor();
   assert(await page.locator(".tabs.sub").isHidden());

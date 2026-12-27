@@ -44,6 +44,7 @@ type RawDecision = {
   history: string | null;
   memory: string | null;
   experience: string | null;
+  profile:string|null;
 };
 const parse = (v: string | null) => (v ? JSON.parse(v) : null);
 const stable = "status NOT IN ('running','planned','pausing')";
@@ -116,6 +117,8 @@ export class Research {
           : null;
         const data = gameSchema.parse({
           ...g,
+          rolesUnlocked: g.status==="completed" && (!g.pairId || this.db.one<{n:number}>(
+            "SELECT count(*) n FROM games WHERE runId=? AND seed=? AND status IN ('completed','failed','cancelled')",id,seed)?.n===2),
           attempts,
           pair: pair
             ? { ...pair, gameIds: parse(pair.gameIds), groupAssignments: parse(pair.groupAssignments) }
@@ -129,13 +132,13 @@ export class Research {
             check();
             const page = this.db.all<RawDecision>(
               `SELECT d.rowid seq,d.decisionId,d.gameAttemptId,d.kind,d.status,d.playerId,d.commitIndex,
-              d.data,h.history,h.memory,h.experience FROM decisions d LEFT JOIN harness_observations h USING(decisionId)
+              d.data,h.history,h.memory,h.experience,h.profile FROM decisions d LEFT JOIN harness_observations h USING(decisionId)
               WHERE d.gameAttemptId=? AND d.rowid>? ORDER BY d.rowid LIMIT 128`,
               a.gameAttemptId,
               cursor,
             );
             if (!page.length) break;
-            for (const { seq, data: raw, history, memory, experience, ...ref } of page) {
+            for (const { seq, data: raw, history, memory, experience, profile, ...ref } of page) {
               cursor = seq;
               const requests = this.db
                 .all<LlmCall>(
@@ -156,7 +159,7 @@ export class Research {
                 runId: id,
                 history: parse(history),
                 memory: parse(memory),
-                experience: parse(experience),
+                experience: parse(experience),profile:parse(profile),
                 calls: requests,
               });
               yield { type: "decision", data: d };

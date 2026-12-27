@@ -92,7 +92,7 @@ CREATE INDEX decisions_status ON decisions(gameAttemptId,status);
 CREATE INDEX calls_time ON llm_calls(startedAt,runId);
 CREATE INDEX calls_group ON llm_calls(runId,providerProfileId,requestedModel,startedAt);
 PRAGMA user_version=2;`;
-const migrations = [schemaV1, schemaV2, `
+export const schemaV3 = `
 ALTER TABLE llm_calls ADD COLUMN parseStatus TEXT;
 CREATE TABLE evaluations (
   runId TEXT PRIMARY KEY REFERENCES runs, revision INTEGER NOT NULL, version TEXT NOT NULL,
@@ -104,6 +104,16 @@ CREATE TABLE evaluation_pairs (
 );
 CREATE TABLE exports (exportId TEXT PRIMARY KEY, status TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX decisions_attempt ON decisions(gameAttemptId);
+PRAGMA user_version=3;`;
+const migrations = [schemaV1,schemaV2,schemaV3,`
+-- Preserve the pre-profiler result before Research rebuilds its versioned cache.
+CREATE TABLE evaluations_v3 AS SELECT * FROM evaluations WHERE status='ready';
+CREATE TABLE evaluation_pairs_v3 AS SELECT * FROM evaluation_pairs WHERE runId IN (SELECT runId FROM evaluations_v3);
+ALTER TABLE harness_observations ADD COLUMN profile TEXT;
+ALTER TABLE llm_calls ADD COLUMN cachedTokens INTEGER;
+ALTER TABLE llm_calls ADD COLUMN reasoningTokens INTEGER;
+ALTER TABLE llm_calls ADD COLUMN estimatedInput INTEGER;
+ALTER TABLE llm_calls ADD COLUMN retryTokens INTEGER;
 `];
 
 export const now = () => new Date().toISOString();

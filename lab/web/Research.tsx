@@ -1,3 +1,4 @@
+import {TokenView,TokenCompare} from "./TokenAnalysis";
 import { useState, useEffect } from "react";
 import type { Evaluation } from "../core/engine";
 import type { PairResult, Row } from "../core/research";
@@ -354,6 +355,7 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
     "Efficiency",
     "Harness telemetry",
     "Data quality",
+    "Token Analysis",
   ] as const;
   const view = Number(query().get("view")) || 0;
   const paired = run.pairCount > 0 && query().get("scope") !== "all";
@@ -582,6 +584,7 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
             <Telemetry result={r} keys={["history", "memory", "reflection", "experience"]} />
           </>
         )}
+        {view === 7 && <TokenView analysis={r.tokenAnalysis}/>}
         {view === 6 && (
           <>
             {q.warnings.map((w) => (
@@ -708,7 +711,7 @@ function ExportForm({ ids, baseline, limited, stamp }: ExportProps) {
           </option>
           <option value="html">HTML</option>
           <option value="markdown">Markdown</option>
-          <option value="csv">CSV · {limited ? l("Statistics", "统计") : l("12 tables", "12 张表")}</option>
+          <option value="csv">CSV · {limited ? l("Statistics", "统计") : l("15 tables", "15 张表")}</option>
           <option value="jsonl" disabled={limited}>
             JSONL
           </option>
@@ -892,7 +895,7 @@ export function Compare({ data }: { data: Data }) {
                           return !g
                             ? "—"
                             : j
-                              ? name(g.harness) + " v" + g.harness.version
+                              ? <>{name(g.harness)} v{g.harness.version}<small>{g.harness.prompt?.expression??"standard"} · {g.harness.prompt?.contextStrategy??"standard"}</small></>
                               : g.model.model + " · " + g.model.providerProfileId;
                         }),
                       ]),
@@ -998,6 +1001,7 @@ export function Compare({ data }: { data: Data }) {
                     })}
                 />
               </section>
+              <TokenCompare c={c}/>
               <ExportPanel
                 ids={ids}
                 baseline={baseline}

@@ -94,7 +94,7 @@ it("restricts paused and interrupted multi-run exports to statistical files, the
     expect(files.map((f) => f.name).join()).not.toMatch(
       /players|decisions|games\.csv|calls\.csv|records|attempts|telemetry/,
     );
-    if (format === "csv") expect(files.filter((f) => f.name.endsWith(".csv"))).toHaveLength(6);
+    if (format === "csv") expect(files.filter((f) => f.name.endsWith(".csv"))).toHaveLength(9);
   }
   m.db.write("UPDATE runs SET status='interrupted' WHERE runId=?", id);
   expect(() => m.exports.create({ ...options, format: "jsonl" })).toThrow();
@@ -103,7 +103,7 @@ it("restricts paused and interrupted multi-run exports to statistical files, the
   expect(() => m.prepare({ operation: "resume", sourceId: id })).toThrow();
   const job = m.exports.create({ ...options, format: "csv" });
   await m.exports.idle();
-  expect(m.exports.get(job.exportId).files.filter((f) => f.name.endsWith(".csv"))).toHaveLength(12);
+  expect(m.exports.get(job.exportId).files.filter((f) => f.name.endsWith(".csv"))).toHaveLength(15);
   const file = m.exports.get(job.exportId).files.find((f) => f.name === "players.csv")!;
   const download = () => m.exports.file(job.exportId, file.fileId);
   const { stream } = await download();

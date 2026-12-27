@@ -30,6 +30,8 @@ export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface ProviderUsage {input:number;output:number}
 export interface LlmProviderConfig {
+  /** Trusted local client extension. Never part of the HTTP decision request. */
+  renderPrompt?: (request: AiDecisionRequest<AiDecisionKind>) => string;
   onUsage?: (usage:ProviderUsage)=>void;
   /** Optional transport diagnostics. Never expose message content to observers. */
   onPayloadParsed?: (attemptIndex: number, status: "valid" | "invalid_json" | "invalid_action") => void;
@@ -543,7 +545,7 @@ export function createAiClient(config: LlmProviderConfig): AiClient {
     async decide<K extends AiDecisionKind>(
       req: AiDecisionRequest<K>,
     ): Promise<AiDecisionResult<K>> {
-      const prompt = buildPrompt(req);
+      const prompt = (config.renderPrompt ?? buildPrompt)(req);
       const copy = PROMPT_COPY[req.locale];
       const messages: ChatMessage[] = [];
       if(req.experience?.length) messages.push({role:"system",content:req.locale==="zh"?

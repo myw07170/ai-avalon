@@ -132,6 +132,8 @@ export function report(comparison: Comparison, language: "en" | "zh", html: bool
         [l("配置差异", "Configuration"), l("基准", "Baseline"), l("当前", "Current")],
         c.changes.map((x) => [x.path, x.before, x.after]),
       );
+      table(["Token",l("基准","Baseline"),l("当前","Current"),"Δ",l("节省","Saving")],
+        c.tokenDeltas.map(x=>[x.key,fmt(x.baseline),fmt(x.current),fmt(x.delta),fmt(x.saving,true)]));
       table(
         [l("指标与范围", "Metric and scope"), l("基准", "Baseline"), l("当前", "Current"), l("差值", "Difference")],
         c.deltas.map((d) => [
@@ -211,6 +213,7 @@ export function report(comparison: Comparison, language: "en" | "zh", html: bool
       history: g.harness.context.history,
       memory: g.harness.memory,
       experience: g.harness.experience,
+      prompt: g.harness.prompt??{expression:"standard",contextStrategy:"standard"},
     });
     const a = settings(groupA),
       b = groupB && settings(groupB);
@@ -400,6 +403,23 @@ export function report(comparison: Comparison, language: "en" | "zh", html: bool
         ]),
       );
     }
+    heading(l("Token 分析","Token Analysis"),3);
+    p(result.tokenAnalysis.tokenizer+l(" · 本地代理估算。实际用量来自供应商，缺失不补零。缓存和推理是子项。"," · Local proxy estimates. Provider usage excludes missing values. Cached and reasoning are subsets."));
+    const tr=result.tokenAnalysis.rows;
+    table([l("维度","Dimension"),l("分类","Value"),l("调用","Calls"),"Input","Output","Total",l("派生次数","Derived"),"Cached","Reasoning",l("总量覆盖","Total coverage")],
+      tr.map(r=>[r.dimension,r.key,r.calls,r.inputTokens,r.outputTokens,r.totalTokens,r.derived,r.cachedTokens,r.reasoningTokens,r.known.totalTokens+"/"+r.reserved]));
+    table([l("维度","Dimension"),l("分类","Value"),l("每决策","Per decision"),l("每局","Per game"),l("估算输入均值","Mean base estimate"),l("请求估算","Request estimate"),l("重试增量","Retry extra"),l("超限次数","Over budget")],
+      tr.map(r=>[r.dimension,r.key,fmt(r.perDecision),fmt(r.perGame),fmt(r.meanBase),r.estimatedInput,r.retryTokens,r.overBudget]));
+    const total=tr[0]!;
+    if(html&&total.profiles){
+      const chartRows=tr.filter(r=>r.dimension==="action"&&r.meanBase!=null);
+      const max=Math.max(1,...chartRows.map(r=>r.meanBase!));
+      const title=l("各动作平均基础输入估算","Mean estimated base input by action");
+      lines.push(`<figure><figcaption>${title}</figcaption><svg role="img" aria-label="${title}" viewBox="0 0 690 ${chartRows.length*28+6}">`+
+        chartRows.map((r,i)=>`<g transform="translate(0 ${i*28})"><text y="18">${esc(r.key)}</text><rect x="195" y="5" width="${400*r.meanBase!/max}" height="14" fill="#147467"/><text x="612" y="18">${Math.round(r.meanBase!)}</text></g>`).join("")+"</svg></figure>");
+    }
+    table([l("模块","Module"),l("估算","Estimated"),l("占比","Share")],Object.entries(total.modules).map(([k,v])=>[k,v,fmt(v/total.moduleTotal,true)]));
+    fields({joinDelta:total.joinDelta,excessTokens:total.excessTokens,profiles:total.profiles,completeGames:total.completeGames,completeDecisions:total.completeDecisions});
     heading(l("版本与复现", "Versions and reproduction"), 3);
     fields({
       gitCommit: run.gitCommit,

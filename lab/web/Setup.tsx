@@ -127,6 +127,7 @@ function GroupPanel({
           <div className="spec">
             <strong>{presetName(harness, data.catalog.harnesses)}</strong>
             <p>
+              {harness.prompt?.expression??"standard"} · {harness.prompt?.contextStrategy??"standard"}<br/>
               {t("History")} · {label(harness.context.history.strategy)}
               <br />
               {t("Memory")} · {label(harness.memory.strategy)}

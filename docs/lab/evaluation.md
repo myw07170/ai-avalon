@@ -2,7 +2,7 @@
 
 [数据契约](data-model.md) · [配置操作](presets.md) · [开发进度](progress.md)
 
-Phase 4A 计算版本 `4a.1` 实现三个独立模块、16 项指标。见[双语注册信息与记录契约](../../lab/core/research.ts)、[计算入口](../../lab/core/engine.ts)和[前端 API](evaluation-api.md)。Phase 4B 的 Results 和 Compare 直接使用 Evaluation 结果。Monitor 展示执行摘要。整体效应与运行间差值均以百分点展示，图表保留零值与缺失的区别。见[阅读指南](analysis.md)。Mock 仅验证工程流程。
+计算版本 `4b.2` 保留三个独立模块、16 项指标。见[双语注册信息与记录契约](../../lab/core/research.ts)、[计算入口](../../lab/core/engine.ts)和[前端 API](evaluation-api.md)。Phase 4B 的 Results 和 Compare 直接使用 Evaluation 结果。Monitor 展示执行摘要。整体效应与运行间差值均以百分点展示，图表保留零值与缺失的区别。见[阅读指南](analysis.md)。Mock 仅验证工程流程。
 
 使用[原始数据](data-model.md)及[脱敏复算记录](exports.md)计算，结果独立持久化。暂停、中断、失败、取消时只报告实际观测的阶段样本。恢复立即撤销旧结果。历史版本缺失的请求解析和 Harness 观测保持未知。
 
@@ -54,6 +54,8 @@ R04、R05 计入实际返回的兜底和校验发生的救援，即便同批失�
 | E02 | Tokens per Game | 范围内完整 Token 总量 / 该范围内 Token 完整的完成局数。按整局、A、B 独立判定完整性，报告有效样本数及其占对应完成局的比例 |
 | E04 | Decision Latency | 单次请求与完整远程决策分开统计毫秒 Mean、P50、P95，含完整重试过程。按请求或决策归组 |
 | E06 | Calls per Game | 完成局内实际请求数 / 对应完成局数。按整局、A、B 分别统计，含重试。另列失败、取消局消耗 |
+
+独立的 [Token Analysis](token-analysis.md) 基于资源和决策观测，保留原 16 项指标 ID 和模块开关。基础估算与用量观测在关闭正式效率模块时仍可查看。
 
 以供应商实际 usage 为先，total 缺失但输入和输出均有值时可求和并标注派生。任一所需值缺失时对应完整统计为未知，保留已知小计。没有远程请求时真实调用数为 0，模型 Token 平均及延迟没有样本时为 N/A。E04 使用实际起止时间，按状态区分成功和失败，取消或缺失终点单列。分位数采用升序最近秩 ceil(p × n)。排除动画、界面等待、回放、自动动作及独立 Mock。
 

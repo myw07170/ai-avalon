@@ -11,9 +11,11 @@
     "build": "pnpm run build:server && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "benchmark:tokens": "vitest run tests/prompt.test.ts --mode token-benchmark --disableConsoleIntercept",
     "smoke": "vitest run tests/smoke.test.ts"
   },
   "dependencies": {
+    "gpt-tokenizer": "3.4.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "yazl": "3.3.1",

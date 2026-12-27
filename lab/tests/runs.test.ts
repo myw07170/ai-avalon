@@ -50,6 +50,10 @@ it("runs reproducible Mock self-play with non-default switches, English and seve
     await manager.idle();
     expect(manager.progress(id)).toMatchObject({status:"completed",completed:1,completedPairs:0,calls:0,total:null});
     expect(manager.results(id).paired).toBeNull();
+    const analysis=manager.research.ready(id).tokenAnalysis;
+    expect(analysis.rows[0]).toMatchObject({calls:0,totalTokens:null,perGame:null});
+    expect(analysis.rows[0]!.profiles).toBeGreaterThan(0);
+    expect(analysis.rows[0]!.modules.persona).toBeUndefined();
     return manager.db.all(`SELECT json_extract(data,'$.committedAction') AS action FROM decisions
       JOIN game_attempts USING(gameAttemptId) WHERE runId=? ORDER BY commitIndex`,id);
   };
@@ -100,6 +104,29 @@ it("checks paired openings, game concurrency, idempotency and rerun after deleti
   await manager.idle();
   expect(manager.results(newId).all).toEqual(results.all);
 });
+it("routes only the assigned prompt policy and persists numeric traces for both sides",async()=>{
+ const e={...comparison(),seedCount:1};
+ catalog.harnesses[3]!.prompt={expression:"compact",contextStrategy:"action_aware"};
+ const id=launch(e);
+ await manager.idle();
+ const r=manager.research.ready(id).tokenAnalysis;
+ expect(r.rows.filter(row=>row.dimension==="role").length).toBe(5);
+ const samples=manager.db.all<{groupId:string;kind:string;profile:string;history:string}>(`
+   SELECT p.groupId,d.kind,h.profile,h.history FROM decisions d JOIN harness_observations h USING(decisionId)
+   JOIN game_attempts a ON d.gameAttemptId=a.gameAttemptId
+   JOIN players p ON p.runId=a.runId AND p.gameId=a.gameId AND p.playerId=d.playerId
+   WHERE p.runId=? AND h.profile IS NOT NULL`,id);
+ expect(samples.length).toBe(r.rows[0]!.profiles);
+ for(const sample of samples){
+   const profile=JSON.parse(sample.profile);
+   expect(profile.targetTokens===null).toBe(sample.groupId==="A");
+   if(sample.groupId==="B"&&sample.kind==="MISSION_CARD"){
+     expect(profile.modules.speeches).toBeUndefined();
+     expect(JSON.parse(sample.history).injectedHistoryChars).toBe(0);
+   }
+ }
+ expect(manager.prepare({operation:"rerun",sourceId:id}).snapshot).toEqual(manager.details(id).snapshot);
+});
 it("rejects a stale confirmation and concurrent database owner",() => {
   const token = prepare(mock()).token;
   catalog.harnesses[0]!.version++;
@@ -146,6 +173,7 @@ it("requires Lab credentials and a separate explicit confirmation",async () => {
 it("counts retries and concurrent calls at a loopback provider without leaking errors",async () => {
   const requests: {model:string;temperature:number;max_tokens:number}[] = [];
   const experiment = remote();
+  catalog.harnesses[0]!.prompt={expression:"compact",contextStrategy:"action_aware"};
   Object.assign(catalog.models[1]!, {enableThinking:true,thinkingBudget:1024});
   Object.assign(catalog.models[2]!, {enableThinking:false,thinkingBudget:456});
   const server = createServer(async (req,res) => {
@@ -154,7 +182,7 @@ it("counts retries and concurrent calls at a loopback provider without leaking e
     requests.push(JSON.parse(Buffer.concat(data).toString()));
     if (requests.length < 3) res.writeHead(requests.length===1?429:503).end(JSON.stringify({error:{message:secret}}));
     else res.end(JSON.stringify({model:"actual-model",choices:[{message:{content:"invalid-"+secret}}],
-      usage:{prompt_tokens:3,completion_tokens:2}}));
+      usage:{prompt_tokens:3,completion_tokens:2,prompt_tokens_details:{cached_tokens:1},completion_tokens_details:{reasoning_tokens:2}}}));
   });
   await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));
   const addr = server.address();
@@ -164,6 +192,15 @@ it("counts retries and concurrent calls at a loopback provider without leaking e
     const id = launch({...experiment,maxApiCalls:7});
     await manager.idle();
     expect(requests).toHaveLength(7);
+    const rows=manager.research.ready(id).tokenAnalysis.rows;
+    expect(rows[0]).toMatchObject({calls:7,totalTokens:25,cachedTokens:5,reasoningTokens:10,derived:5});
+    expect(rows[0]!.retryTokens).toBeGreaterThan(0);
+    for(const sent of requests){
+      expect(JSON.stringify(sent)).toContain("按配置组队");
+      expect(JSON.stringify(sent)).not.toContain("actionPolicies");
+    }
+    expect(rows.some(r=>r.dimension==="role")).toBe(false);
+    expect(JSON.stringify(rows)).not.toContain(secret);
     expect(new Set(requests.map(r=>r.model)).size).toBe(2);
     for (const r of requests) {
       const i = Number(r.model.slice(-1));
@@ -570,6 +607,7 @@ it("preserves provider defaults and the shared limit when rerunning a pre-thinki
   expect(requests[0]).toHaveProperty("enable_thinking",true);
   expect(requests[0]).not.toHaveProperty("thinking_budget");
   const old=manager.details(id).snapshot;
+  delete old.groupA.harness.prompt;
   delete old.experiment.requestConcurrency;
   delete old.groupA.model.enableThinking;
   delete old.groupA.model.thinkingBudget;

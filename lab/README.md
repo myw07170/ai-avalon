@@ -1,6 +1,6 @@
 # AI Avalon Lab
 
-[分析和单局检查](../docs/lab/analysis.md) · [跨运行比较](../docs/lab/compare.md) · [Phase 5 检查清单](../docs/lab/phase-5-checklist.md)
+[Token 分析与四组离线基准](../docs/lab/token-analysis.md) · [分析和单局检查](../docs/lab/analysis.md) · [跨运行比较](../docs/lab/compare.md) · [Phase 5 检查清单](../docs/lab/phase-5-checklist.md)
 
 本地双语研究工作台。支持 Self-play、Harness vs Harness 和 Model vs Model 的批量执行、监控、暂停恢复、取消、中断续跑、逐决策观测及跨 Run 用量查询。默认离线 Mock。打开网页、保存和预览都不会触发模型调用。
 

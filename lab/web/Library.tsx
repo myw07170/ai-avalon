@@ -1,3 +1,4 @@
+import {PromptEditor} from "./PromptEditor";
 import { t, label, language, l } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type { Category, Harness, Model, Preset } from "../core/presets";
@@ -115,6 +116,7 @@ function HarnessEditor({ h, change }: { h: Harness; change: (h: Harness) => void
         />
       </div>
       <small>{t("Cross-game experience use and learning are disabled.")}</small>
+      <PromptEditor h={h} change={change}/>
     </>
   );
 }
@@ -348,7 +350,7 @@ export function PresetDrawer({
   function cancel() {
     if (!busy && (!dirty || discardChanges())) close();
   }
-  async function persist() {
+  async function persist(asCopy=false) {
     if (busy) return;
     const missing = !draft.name.trim()
       ? t("Name")
@@ -365,7 +367,7 @@ export function PresetDrawer({
     }
     setBusy(true);
     try {
-      const saved = await save(kind, draft, !!editing);
+      const saved = await save(kind,asCopy?copy(draft):draft,!!editing&&!asCopy);
       await refresh();
       close(saved);
       notify(t("Preset saved"));
@@ -397,7 +399,8 @@ export function PresetDrawer({
           <button onClick={cancel} disabled={busy}>
             {t("Cancel")}
           </button>
-          <button className="primary" disabled={busy} onClick={persist}>
+          {editing&&kind==="harnesses"&&<button disabled={busy} onClick={()=>persist(true)}>{l("Save as copy","另存为副本")}</button>}
+          <button className="primary" disabled={busy} onClick={()=>persist()}>
             {busy ? t("Loading…") : useAfterSave ? l("Save and use", "保存并使用") : t("Save Preset")}
           </button>
         </div>
@@ -453,6 +456,8 @@ function Summary({ item, data }: { item: Preset; data: Data }) {
   let rows: [string, string | number][];
   if ("memory" in item)
     rows = [
+      [l("Expression","表达策略"), item.prompt?.expression??"standard"],
+      [l("Context","上下文策略"), item.prompt?.contextStrategy??"standard"],
       [t("History"), label(item.context.history.strategy)],
       [t("Memory"), label(item.memory.strategy)],
       [t("Reflection"), label(item.memory.reflection ?? "none")],

@@ -180,6 +180,7 @@ try {
     "runs/" + two + "/games",
     "runs/" + two + "/games/game-1000-1",
     "runs/" + two + "/results?view=2",
+    "runs/" + two + "/results?view=7",
     "runs/" + two + "/export",
     "runs/" + two + "/configuration",
   ]) {

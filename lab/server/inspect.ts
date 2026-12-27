@@ -85,7 +85,7 @@ function projectDecision(
     runId: id,
     history: obs?.history,
     memory: obs?.memory,
-    experience: obs?.experience,
+    experience: obs?.experience,profile:visible?obs?.profile:null,
     calls,
   });
   const parsed = action.safeParse(d.committedAction);
@@ -199,6 +199,7 @@ export function recordsView(m: Manager, id: string, kind: RecordKind, params: Re
         ...link,
         history: ok || !paired ? decisionSchema.shape.history.parse(o.history) : null,
         memory: ok ? decisionSchema.shape.memory.parse(o.memory) : null,
+        profile: ok ? decisionSchema.shape.profile.parse(o.profile):null,
         experience: ok ? decisionSchema.shape.experience.parse(o.experience) : null,
       });
     }

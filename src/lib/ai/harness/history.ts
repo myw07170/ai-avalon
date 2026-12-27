@@ -25,10 +25,14 @@ function fullText(view: PlayerView, copy: PromptCopy) {
 }
 
 /** One shared representation for the prompt, mention hints and optional diagnostics. */
-export function buildHistoryContext(view: PlayerView, config: HistoryConfig, copy: PromptCopy) {
-  const { verbatim, toCompress } = selectSpeeches(view.speeches, config);
-  if (config.strategy === "full") {
-    return { text: fullText(view, copy), verbatim, visible: verbatim, compressedCount: 0, budgetTruncated: false, mentionedBy: undefined };
+export function buildHistoryContext(view: PlayerView, config: HistoryConfig, copy: PromptCopy,
+  limit?: { windowSize: number; maxExcerptChars: number; lines: number }) {
+  const selected = selectSpeeches(view.speeches, config);
+  let { verbatim } = selected;
+  const { toCompress } = selected;
+  if (config.strategy === "full" && !limit) {
+    const facts = historySection(view, copy), speeches = speechSection(view, copy);
+    return { text: facts + "\n\n" + speeches, facts, speeches, verbatim, visible: verbatim, compressedCount: 0, budgetTruncated: false, mentionedBy: undefined };
   }
 
   const c = copy.compactHistory;
@@ -36,11 +40,25 @@ export function buildHistoryContext(view: PlayerView, config: HistoryConfig, cop
   const rows = toCompress.map(speech => {
     const mentions = mentionedSeats(speech.content, view.players.length);
     const quote = excerpt(speech.content, config.maxExcerptChars);
-    return { speech, mentions, line: quoteLine(speech, view.selfId, copy, quote, mentions) };
+    return { speech, quote, mentions, line: quoteLine(speech, view.selfId, copy, quote, mentions) };
   });
-  const kept = fitExcerpts(rows, header, config.maxCompressedChars);
-  const budgetTruncated = kept.length < rows.length;
-  const facts = config.strategy === "sliding_window" ? historySection(view, copy) : compactFacts(view, copy);
+  let kept = fitExcerpts(rows, header, config.maxCompressedChars);
+  // Restrict the original selection. A smaller quote budget must never resurrect a dropped row.
+  if (limit) {
+    const recent = selectSpeeches(verbatim, { ...config, strategy: "hybrid", windowSize: limit.windowSize });
+    verbatim = recent.verbatim.slice(Math.max(0, recent.verbatim.length - limit.lines));
+    const size = Math.min(limit.maxExcerptChars, config.maxExcerptChars);
+    const candidates = [...kept, ...recent.toCompress.map(speech => ({ speech, quote: speech.content }))];
+    const narrowed = size ? candidates.map(({speech, quote: source}) => {
+      const quote = chars(source) <= size ? source : excerpt(source, size);
+      const mentions = mentionedSeats(quote, view.players.length);
+      return { speech, quote, mentions, line: quoteLine(speech, view.selfId, copy, quote, mentions) };
+    }) : [];
+    const fitted = fitExcerpts(narrowed, header, config.maxCompressedChars);
+    kept = fitted.slice(Math.max(0, fitted.length - (limit.lines - verbatim.length)));
+  }
+  const budgetTruncated = kept.length + verbatim.length < rows.length + selected.verbatim.length;
+  const facts = config.strategy === "sliding_window" || config.strategy === "full" ? historySection(view, copy) : compactFacts(view, copy);
   const speakers = new Set<PlayerId>();
   const rememberMention = (s: Speech, ids: PlayerId[]) => {
     if (s.missionIndex === view.missionIndex && s.playerId !== view.selfId && ids.includes(view.selfId))
@@ -63,7 +81,7 @@ export function buildHistoryContext(view: PlayerView, config: HistoryConfig, cop
     sections.push([copy.header(c.recent), ...lines].join("\n"));
   }
   return {
-    text: sections.join("\n\n"), verbatim,
+    text: sections.join("\n\n"), facts, speeches: sections.slice(1).join("\n\n"), verbatim,
     visible: [...kept.map(({ speech: { seq, playerId, missionIndex, attempt } }) =>
       ({ seq, playerId, missionIndex, attempt })), ...verbatim],
     compressedCount: kept.length, budgetTruncated,

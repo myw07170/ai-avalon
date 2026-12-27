@@ -1,5 +1,7 @@
 # Harness 开发进度
 
+共享 Prompt 段落和可选渲染入口已接入 [Lab Token 实验](../lab/token-analysis.md)。标准语料、产品默认配置及存档协议不变。产品回归和双语固定样例见 [Lab 验收记录](../lab/progress.md)。
+
 Lab Phase 4A 已加入可选的逐次解析状态观测。正式产品默认不注册。Lab 使用模拟 Provider 验证错误分类、合法性救援和隐私隔离。评价及导出进度见 [Lab 验收记录](../lab/progress.md)。
 
 ## Phase 1 · 配置基础已完成

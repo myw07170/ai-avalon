@@ -23,12 +23,16 @@
 
 ## 指标与观测
 
-- result 含 schemaVersion、evaluationVersion、runId、revision、generatedAt、preset、metrics、effect、quality、observations。原始代码与快照信息从 GET /runs/{id} 获取。
+- result 含 schemaVersion、evaluationVersion、runId、revision、generatedAt、preset、metrics、effect、quality、observations、tokenAnalysis。原始代码与快照信息从 GET /runs/{id} 获取。
 - metrics 是平铺的 Row 数组，联合键为 id、scope、group、field、unit。scope 为 complete_pairs、all_valid_games 或 run。group 为 A、B 或 null，null 表示共享或整体统计。G01 同组分项查看 G02、G03。G09、G10 每类一行。E01 每个 Token 字段一行。E04 以 request 或 decision 为前缀，可附状态和 mean、p50、p95。
 - value 的 rate 为 0–1，界面乘 100。count、calls、tokens 和 ms 保持原单位。sampleSize 是实际样本量，比例及每局平均保留 numerator、denominator。coverage 是独立的比例对象，不能替代分母。confidence95 是上下界数组或 null。effect.value 和区间为 −1 至 1 的差值，展示时乘 100 并标注百分点。
 - available 正常，partial 表示已知小计或覆盖不全，unavailable 数据不足，not_applicable 不适用，disabled 关闭。后面三者不画零值柱。关闭项跳过展示。具体分母和统计限制见[评价规范](evaluation.md)。
 - observations 的 history、memory、reflection、experience 数值为合计，后缀 Known 为对应观测数，二者相除得到均值或布尔真值比例。枚举按字段名和类别计数，observed 表示存在回调记录。经验开关即便关闭也会记录，eligibleKnown 等缺省表示无回调计数。Reflection 仅适用于相关 Harness，覆盖率参照全部非自动决策。actions 按 committed、uncommitted 拆分。errors、parse 和 requests 是分类计数。
 - 配对 outcome 为 A、B、split、incomplete 或 null。下钻使用已有 games/{gameId}、attempts、decisions、telemetry、calls 和 gameEvents 接口。过滤与分页见[原始数据契约](data-model.md)。浏览器返回值受[按种子授权](data-model.md#phase-4b-查询边界)限制。
+
+## Token 分析 v1
+
+`result.tokenAnalysis` 提供 version、tokenizer、rows，每行以 dimension 与 key 标识。known 按请求字段计数，profiles 是基础输入估算数，modules 是按已计量决策累计的各段估算。completeDecisions 和 completeGames 分别是 perDecision、perGame 的分母。详见[口径](token-analysis.md)。比较对象的 tokenDeltas 包含 key、baseline、current、delta、saving，节省率以小数表示。
 
 ## 比较与导出
 

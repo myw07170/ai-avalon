@@ -46,7 +46,7 @@ const sources: Record<RecordKind, [string, string, string, string]> = {
   telemetry: [
     decisionJoin + " LEFT JOIN harness_observations h USING(decisionId)",
     "d",
-    ref + ",d.decisionId,h.history,h.memory,h.experience",
+    ref + ",d.decisionId,h.history,h.memory,h.experience,h.profile",
     "d",
   ],
   segments: ["run_segments s", "s", "s.*", "s"],
@@ -81,7 +81,7 @@ function decode<K extends RecordKind>(kind: K, row: Row): Records[K] {
       case "gameEvents":
         return { ...row, event: json(row.event) };
       case "telemetry":
-        return { ...row, history: json(row.history), memory: json(row.memory), experience: json(row.experience) };
+        return { ...row, history: json(row.history), memory: json(row.memory), experience: json(row.experience), profile:json(row.profile) };
       default:
         return row;
     }

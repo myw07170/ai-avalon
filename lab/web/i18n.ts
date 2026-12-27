@@ -255,6 +255,7 @@ const zh = {
   Efficiency: "效率",
   Overview: "总览",
   "Paired Analysis": "配对分析",
+  "Token Analysis":"Token 分析",
   "Data quality": "数据质量",
   "Harness telemetry": "Harness 遥测",
   Status: "状态",

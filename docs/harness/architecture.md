@@ -23,6 +23,12 @@
 
 Lab 使用 `harnessByPlayer` 和 `clientForTurn`，在 [AiClient](../../src/lib/ai/decision.ts) 外层按 `req.view.selfId` 分发到相应的模型客户端。整桌分配表与用于分组的隐藏身份留在驱动层。可选的 `onDecisionPrepared` 只观察已准备动作的座位、种类、自动动作、兜底、救援和耗时。批次仍可能因其他座位失败而中止。已提交动作需用 `onDecision` 及随后成功的 `onState` 确认。产品默认不注册新钩子。
 
+## Prompt 段落与实验入口
+
+`buildPromptParts` 返回稳定的具名段落，`joinPrompt` 保留原顺序、空段规则和双换行。`buildPrompt(req)` 仍为默认入口。独立客户端可通过受信的 `renderPrompt` 函数指定本次文本。HTTP 请求和正式 Harness 不接受 Lab 实验参数，产品无分词依赖。
+
+[Lab 动作策略](../lab/token-analysis.md)只在原 History 已选记录内进一步限制原文、摘录与行数。被预算排除的记录不会回填。最终可见集同时用于点名、私人发言遮蔽与反思反馈核对。Lab 在结果返回编排器前移除缺少可见证据的预测反馈。模型输出和动作继续通过共享校验。
+
 ## 一次决策怎样完成
 
 Lab 的远程适配器可注册 `onPayloadParsed(attemptIndex, status)`，仅接收从 0 开始的请求序号与动作解析枚举。回调发生在动作载荷校验后、可选增量校验前。网络失败和响应包结构错误不触发此回调。产品不注册回调，决策、重试和动作合法性逻辑保持原样。详见 [Lab 数据契约](../lab/data-model.md)。

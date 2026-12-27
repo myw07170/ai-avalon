@@ -2,9 +2,11 @@
 
 ## 导出权限
 
-活动 Run 等待稳定后再导出。任一选中运行暂停或中断时，HTML、Markdown 可分别选中文或英文，CSV 只生成 runs、metrics、pairs、resources、observations、comparison 六类统计表。JSONL、完整 CSV 和 ZIP 需要所有运行均已完成、失败或取消。取消会永久结束续跑，谨慎操作。
+活动 Run 等待稳定后再导出。任一选中运行暂停或中断时，HTML、Markdown 可分别选中文或英文，CSV 只生成 runs、metrics、pairs、resources、observations、comparison 和三张 Token 统计表。JSONL、完整 CSV 和 ZIP 需要所有运行均已完成、失败或取消。取消会永久结束续跑，谨慎操作。
 
 manifest.json 中 scope 为 statistics 或 full。发布前及下载时校验 Run 修订和评价生成时间，旧下载链接可能失效。恢复、取消或重算后重新生成，保留旧文件作为当时快照。浏览器刷新后核对所选基准和文件名。含真实身份的包仅供可信研究者离线保存。
+
+[Token 分析](token-analysis.md)随报告导出。token_analysis 记录各维度的实际与估算用量、覆盖和分母，token_modules 包含模块估算和占比，token_comparison 给出可比项的差值和节省率。完整包按决策保留数字 profile 及每次请求明细，独立复算不需要分词器、提示词或外部服务。
 
 ## 生成和阅读
 
@@ -54,7 +56,7 @@ seat 从 1 开始，玩家、尝试和提交序号从 0 开始。commitIndex 为
 
 ## CSV
 
-固定英文表头。runs、metrics、pairs、games、players、attempts、decisions、calls、resources、observations、telemetry、comparison 各一张表。无样本保留表头。observations 是按 Run 和组聚合，telemetry 每行一个决策。时间、索引和关联与 JSONL 相同。嵌套值编码为 JSON。comparison.delta 按原单位保存，比例差显示时乘 100。危险前缀文本加单引号，原始复算优先使用 JSONL。
+固定英文表头。runs、metrics、pairs、games、players、attempts、decisions、calls、resources、observations、telemetry、comparison、token_analysis、token_modules、token_comparison 各一张表。无样本保留表头。observations 是按 Run 和组聚合，telemetry 每行一个决策。时间、索引和关联与 JSONL 相同。嵌套值编码为 JSON。comparison.delta 按原单位保存，比例差显示时乘 100。危险前缀文本加单引号，原始复算优先使用 JSONL。
 
 ## 保护边界
 

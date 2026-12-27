@@ -5,7 +5,8 @@ import { schemas, providerSchema } from "./presets";
 import { callSchema, runStatusSchema, statusSchema } from "./records";
 import { memoryTraceSchema } from "@/lib/ai/harness/memory";
 
-export const version = "4a.1";
+import {profileSchema} from "./policy";
+export const version = "4b.2";
 export const parameters = {
   algorithm: "paired-percentile-linear/mulberry32-v1",
   seed: 42,
@@ -193,6 +194,7 @@ const attempt = ending.extend({
   errorCategory: reason,
 });
 export const gameSchema = ending.extend({
+  rolesUnlocked:b.optional(),
   runId: s,
   gameId: s,
   seed: n,
@@ -244,6 +246,7 @@ export const decisionSchema = z.object({
   rescued: b.nullish(),
   legalityChecked: b.nullish(),
   latencyMs: num.nonnegative().nullish(),
+  profile:profileSchema.nullish(),
   history: history.nullish(),
   memory: memoryTraceSchema.nullish(),
   experience: experience.nullish(),

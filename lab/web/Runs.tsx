@@ -340,7 +340,7 @@ export function Config({ run }: { run: Run }) {
               ? [
                   [
                     i ? "B" : "A",
-                    name(g.harness) + " v" + g.harness.version,
+                    <>{name(g.harness)} v{g.harness.version}<small>{g.harness.prompt?.expression??"standard"} · {g.harness.prompt?.contextStrategy??"standard"}</small></>,
                     g.model.model + " v" + g.model.version,
                     g.model.temperature ?? t("default"),
                     g.model.maxTokens ?? t("default"),

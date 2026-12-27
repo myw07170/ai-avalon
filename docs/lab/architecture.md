@@ -1,5 +1,13 @@
 # AI Avalon Lab 架构与隔离
 
+## 本地 Prompt 实验与 Token 分析
+
+[操作与样例](token-analysis.md) · [策略配置](../../lab/core/policy.ts) · [渲染与分词](../../lab/runner/prompt.ts) · [流式统计](../../lab/core/token-analysis.ts)
+
+预设解析时将策略与共享 Harness 配置分开。可信 planGames 仅在驱动内按 selfId 返回本席策略。Runner 在非自动决策时用同一份请求生成文本与数值观测。Mock 只用于推进引擎，Remote 通过 createAiClient 的可选 renderPrompt 发送已计量的那份文本。保留产品原有输出解析、超时、重试、兜底及合法性救援。词表只安装到 Lab。浏览器读取数值结果，独立复算脚本也不加载分词器。
+
+SQLite v4 与评价 4b.2 对接。新观测在发送占用的同一事务保存，结算时补充供应商字段。评价沿用逐局流，只累计各维度的观测、分母及当前完成尝试。结果供 Results、Compare、双语报告与 CSV 共用。下文阶段记录保留引入时的版本号。
+
 [使用说明](../../lab/README.md) · [配置管理](presets.md) · [评价](evaluation.md) · [数据](data-model.md) · [研究路线](./roadmap.md) · [验收与限制](./progress.md)
 
 ## 应用边界

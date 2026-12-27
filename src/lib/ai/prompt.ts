@@ -401,30 +401,41 @@ function outputSection(req: AnyRequest, copy: Copy, update: boolean): string {
 
 /** 双语提示词使用同一段落结构。完整历史的长度与身份边界由测试覆盖。 */
 import { renderExperience, validContext } from "./harness/experience/selection";
-export function buildPrompt<K extends AiDecisionKind>(req: AiDecisionRequest<K>): string {
+export type PromptParts = ReturnType<typeof buildPromptParts>;
+export function buildPromptParts(req: AnyRequest, options: {
+  copy?: PromptCopy;
+  history?: ReturnType<typeof buildHistoryContext>;
+} = {}) {
   const { context: { includePersona, includePerspective, history }, memory, experience } = resolveHarnessConfig(req.harness);
   const copy = copyOf(req);
+  if (options.copy) copy.c = options.copy;
   const { view } = req;
-  const context = buildHistoryContext(view, history, copy.c);
+  const context = options.history ?? buildHistoryContext(view, history, copy.c);
   // Also enforce the boundary for direct calls and HTTP requests that bypass runGame.
-  const personal = req.memory && history.strategy !== "full" ? maskPastSpeech(req.memory, context.verbatim) : req.memory;
-  return [
-    rulesSection(view, copy),
-    setupSection(view, copy),
-    identitySection(view, copy, includePersona),
-    knowledgeSection(view, copy),
-    includePersona ? personaSection(req.persona, copy) : null,
-    situationSection(view, copy),
-    context.text,
-    // 没有角度可给时整段消失，所以这里要过滤掉 null
-    includePerspective ? perspectiveSection(view, copy, context.mentionedBy) : null,
-    personal ? renderMemory(personal, memory, view.selfId, copy.c) : null,
-    memory.reflection === "social_v1" ? reflectionPrompt(view, req.kind, copy.c,
+  const personal = req.memory && (history.strategy !== "full" || context.verbatim.length !== view.speeches.length) ? maskPastSpeech(req.memory, context.verbatim) : req.memory;
+  return {
+    rules: rulesSection(view, copy),
+    setup: setupSection(view, copy),
+    identity: identitySection(view, copy, includePersona),
+    knowledge: knowledgeSection(view, copy),
+    persona: includePersona ? personaSection(req.persona, copy) : null,
+    situation: situationSection(view, copy),
+    facts: context.facts,
+    speeches: context.speeches,
+    perspective: includePerspective ? perspectiveSection(view, copy, context.mentionedBy) : null,
+    memory: personal ? renderMemory(personal, memory, view.selfId, copy.c) : null,
+    reflection: memory.reflection === "social_v1" ? reflectionPrompt(view, req.kind, copy.c,
       personal?.selfId === view.selfId ? personal.reflection : undefined, context.visible) : null,
-    req.experience && validContext(req.experience, view, experience, req.locale) ? renderExperience(req.experience, req.locale) : null,
-    decisionSection(req, copy),
-    outputSection(req, copy, usesBeliefs(memory.strategy)),
-  ]
-    .filter((part): part is string => part !== null)
-    .join("\n\n");
+    experience: req.experience && validContext(req.experience, view, experience, req.locale) ? renderExperience(req.experience, req.locale) : null,
+    decision: decisionSection(req, copy),
+    output: outputSection(req, copy, usesBeliefs(memory.strategy)),
+  };
+}
+
+export function joinPrompt(parts: PromptParts): string {
+  return Object.values(parts).filter(part => part !== null).join("\n\n");
+}
+
+export function buildPrompt<K extends AiDecisionKind>(req: AiDecisionRequest<K>): string {
+  return joinPrompt(buildPromptParts(req));
 }

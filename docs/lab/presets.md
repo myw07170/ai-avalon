@@ -1,5 +1,7 @@
 # Preset 管理与实验预览
 
+Harness 可选 `prompt`，旧预设按双 standard 解析。表达与上下文策略独立，开启 action_aware 后可逐动作调整可选模块、上限、顺序及裁剪方式。保存时保留未激活的编辑值。新 Run 只冻结生效配置，关闭动作策略时其预算恢复为统一默认值参与比较。旧快照原样保留。操作步骤和差异字段见 [Token 实验](token-analysis.md)。
+
 [启动说明](../../lab/README.md) · [架构](architecture.md) · [评价规范](evaluation.md) · [数据模型](data-model.md)
 
 ## 配置关系

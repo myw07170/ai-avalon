@@ -1,0 +1,52 @@
+.promptEditor,
+.promptRule {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.promptEditor .tabs button {
+  padding: 8px;
+}
+.promptRule .grid {
+  margin-top: 8px;
+  grid-template-columns: 1fr 1fr 1.6fr;
+}
+.tokenView {
+  font-variant-numeric: tabular-nums;
+}
+.tokenView .questPlot {
+  width: 100%;
+  display: block;
+  margin: 8px 0 20px;
+  color: var(--accent);
+}
+.questPlot text {
+  text-anchor: middle;
+  font:
+    13px Consolas,
+    monospace;
+  fill: var(--ink);
+}
+.tokenView h3 {
+  margin: 12px 0;
+}
+.tokenView th button {
+  border: none;
+  background: transparent;
+  font-size: inherit;
+  padding: 0;
+  white-space: nowrap;
+}
+.tokenView .barplot {
+  width: 100%;
+  min-width: 76px;
+}
+@media (max-width: 640px) {
+  .promptRule .grid,
+  .tokenView .two,
+  .promptEditor .three {
+    grid-template-columns: 1fr;
+  }
+  .tokenView .row > * {
+    width: 100%;
+  }
+}

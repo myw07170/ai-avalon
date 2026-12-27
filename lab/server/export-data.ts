@@ -19,12 +19,15 @@ const columns = {
   decisions:
     "runId gameId gameAttemptId decisionId playerId groupId kind missionIndex proposalAttempt batchIndex commitIndex source auto status startedAt preparedAt finishedAt latencyMs fallback rescued legalityChecked errorCategory",
   calls:
-    "runId gameId gameAttemptId decisionId playerId groupId callId attemptIndex providerProfileId requestedModel actualModel startedAt finishedAt status parseStatus errorCategory uncertain latencyMs inputTokens outputTokens totalTokens totalDerived usageComplete",
+    "runId gameId gameAttemptId decisionId playerId groupId callId attemptIndex providerProfileId requestedModel actualModel startedAt finishedAt status parseStatus errorCategory uncertain latencyMs inputTokens outputTokens totalTokens totalDerived usageComplete cachedTokens reasoningTokens estimatedInput retryTokens",
   resources:
     "runId group scope reserved calls uncertain retries derived complete inputTokens outputTokens totalTokens inputKnown outputKnown totalKnown",
   observations:
     "runId group decisions committed uncommitted automatic eligible meanCompressionRatio history memory reflection experience actions requests parse errors coverage",
-  telemetry: "runId gameId gameAttemptId decisionId playerId groupId history memory experience",
+  telemetry: "runId gameId gameAttemptId decisionId playerId groupId history memory experience profile",
+  token_analysis:"runId tokenizer dimension key decisions profiles reserved calls uncertain derived inputTokens outputTokens totalTokens cachedTokens reasoningTokens known estimatedInput retryTokens baseTokens meanBase completeDecisions perDecision completeGames perGame overBudget excessTokens joinDelta",
+  token_modules:"runId dimension key module estimatedTokens share",
+  token_comparison:"runId baselineRunId key baseline current delta saving",
   comparison: "runId baselineRunId key unit baseline current delta",
 };
 export function csvCell(value: unknown) {
@@ -79,7 +82,7 @@ export async function exportData(
   try {
     if (csv)
       for (const [name, keys] of Object.entries(columns))
-        if (!limited || ["runs", "metrics", "pairs", "resources", "observations", "comparison"].includes(name))
+        if (!limited || ["runs", "metrics", "pairs", "resources", "observations", "comparison","token_analysis","token_modules","token_comparison"].includes(name))
           await (await create(name + ".csv")).write(keys.split(" ").join(",") + "\r\n");
     const stream = json ? await create("records.jsonl") : null;
     for (const { run, result } of comparison.studies) {
@@ -99,6 +102,11 @@ export async function exportData(
               coverageNumerator: m.coverage.numerator,
               coverageDenominator: m.coverage.denominator,
             });
+        for(const row of result.tokenAnalysis.rows){
+          await emit("token_analysis",{runId,tokenizer:result.tokenAnalysis.tokenizer,...row});
+          for(const [module,estimatedTokens] of Object.entries(row.modules))
+            await emit("token_modules",{runId,dimension:row.dimension,key:row.key,module,estimatedTokens,share:row.moduleTotal?estimatedTokens/row.moduleTotal:null});
+        }
         for (const obs of result.observations) {
           await emit("observations", { runId, ...obs });
           for (const [scope, u] of Object.entries(obs.resources))
@@ -144,6 +152,8 @@ export async function exportData(
         }
       }
     }
+    if(csv)for(const c of comparison.comparisons)for(const delta of c.tokenDeltas)
+      await emit("token_comparison",{runId:c.runId,baselineRunId:comparison.baselineRunId,...delta});
     if (csv)
       for (const c of comparison.comparisons)
         for (const delta of c.deltas)

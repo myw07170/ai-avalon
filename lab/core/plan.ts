@@ -39,7 +39,8 @@ export function* planGames(resolution: Resolution, limit = resolution.snapshot.e
       };
       const preview = { gameId: "game-" + seed + "-" + (round + 1), pairId, seed, locale,
         good, evil, initialLeader: state.currentLeaderId + 1, seats };
-      yield { preview, state, rng, harnesses, modelFor };
+      const promptFor = (id:number) => (seats[id]!.groupId === "A" ? groupA : groupB!).harness.prompt;
+      yield { preview, state, rng, harnesses, modelFor, promptFor };
     }
   }
 }

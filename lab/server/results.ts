@@ -97,7 +97,7 @@ export class Reports extends Queries {
       gitCommit: string | null;
       dirty: number | null;
       build: string;
-      schemaVersion: 1 | 2 | 3;
+      schemaVersion: 1 | 2 | 3 | 4;
       rng: string;
       reserved: number;
     }>("SELECT snapshot,schemaVersion,rng,gitCommit,dirty,build,reserved FROM runs WHERE runId=?", id)!;

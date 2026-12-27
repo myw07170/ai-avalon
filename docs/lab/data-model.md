@@ -1,4 +1,4 @@
-# 实验原始数据与查询契约 v3
+# 实验原始数据与查询契约 v4
 
 [配置与解析](presets.md) · [评价口径](evaluation.md) · [运行指南](running-experiments.md)
 
@@ -6,7 +6,7 @@
 
 ## 版本与关联
 
-[数据库定义](../../lab/server/database.ts) 按 `PRAGMA user_version` 顺序执行 v1、v2、v3 迁移。持有独占锁后，在同一个事务内建表、建索引、更新版本。失败回滚，遇到更高版本拒绝启动。升级前可停服备份整个 runs 目录。降级需还原备份。v2 补齐分页索引所需的 ownerRunId，v3 保留旧摘要、快照及原始数据，旧请求的 parseStatus 为空。新 Run 记录版本为 3，冻结快照为 1，Preset 版本独立。评价结果与研究数据分别采用 schemaVersion 1，计算规则版本为 4a.1。
+[数据库定义](../../lab/server/database.ts) 按 `PRAGMA user_version` 顺序执行 v1 至 v4 迁移。持有独占锁后，在同一个事务内建表、建索引、更新版本。失败回滚，遇到更高版本拒绝启动。升级前可停服备份整个 runs 目录。降级需还原备份。v2 补齐分页索引所需的 ownerRunId，v3 保留旧摘要、快照及原始数据，旧请求的 parseStatus 为空。v4 保留升级前 ready 评价及配对副本 evaluations_v3、evaluation_pairs_v3，活动评价缓存按原逻辑重算。新 Run 记录版本为 4，冻结快照为 1，Preset 版本独立。评价结果与研究数据分别采用 schemaVersion 1，计算规则版本为 4b.2。
 
 [记录类型](../../lab/core/records.ts) 和 [运行类型](../../lab/core/runs.ts) 是 Phase 4A 的读取入口。
 
@@ -18,7 +18,7 @@
 | games、players | GameSummary / GameRecord 以 (runId,gameId) 定位。opening 含规则、语言、初始随机状态、队长、座位、角色和人设。PlayerRecord 以 playerId 定位，按 groupId 从冻结组取得 Harness 和模型版本及参数 |
 | game_attempts、game_events | 每次执行有独立 gameAttemptId。GameAttempt.attemptIndex 是该局尝试序号。result 保存最近刷盘的任务历史、刺杀及实际候选、胜负。AttemptEvent 按 (gameAttemptId,position) 定序 |
 | decisions | decisionId 唯一，外键关联 gameAttemptId。data 为 LabDecision。batchIndex 标识同一尝试中的并发批次，playerId 标识行动人，commitIndex 是实际提交顺序 |
-| harness_observations | 每个新决策最多一条，按 decisionId 关联。ObservationRecord 含 history、memory、experience。reflection 是 memory 的可选成员 |
+| harness_observations | 每个新决策最多一条，按 decisionId 关联。ObservationRecord 含 history、memory、experience 和可空的 profile。reflection 是 memory 的可选成员 |
 | llm_calls | 每次预算占用生成独立 callId。CallRecord 按 (decisionId,attemptIndex) 唯一，关联 runId。该 attemptIndex 表示同一决策的请求序号 |
 | run_summaries | 可重建的基础摘要，与原始记录分离。暂停和中断时为阶段性结果，Resume 时删除并在下次结算重建 |
 | evaluations | 每个 runId 当前的 revision、version、status、error 和结果 JSON。revision 是对应 Run 的最新事件 ID，缺少事件时为 0 |
@@ -83,8 +83,12 @@ for (const games of manager.batches(runId, "games", { limit: 100 })) {
 - 请求 parseStatus 为 valid、invalid_json、invalid_action 或 null。completed 只代表传输及消息结构成功。模型动作解析成功后仍可能触发 rescue。旧版、传输失败或解析前中断的请求不推断解析结果。
 - 对抗评价只用完整交换配对。全部有效局另列。累计资源涵盖所有尝试。旧摘要按已提交动作计算，正式可靠性按实际响应与校验事件计算。详见[评价规范](evaluation.md)、[接口](evaluation-api.md)和[数据字典](exports.md)。
 
+## Token 观测
+
+v4 的 harness_observations.profile 保存分词器、版本、模块与完整输入估算、目标、裁剪原因和超限统计。llm_calls 新增 cachedTokens、reasoningTokens、estimatedInput、retryTokens，均可为空。前两项来自 Provider，后两项由本地分词得到。角色统计由服务端按种子计算 rolesUnlocked，仅已完成且解锁的局可归入角色维度。旧数据无历史正文回填。见[完整口径](token-analysis.md)。
+
 ## Phase 4B 查询边界
 
-继续使用 SQLite v3 和现有关系，无需新索引迁移。上文的原始类型供服务端使用。浏览器读取单局、尝试、事件、决策、请求和观测时经过字段白名单。决策标识以关系列为准，兼容旧版非 UUID 尝试。没有采集到的历史数据保持未知。
+沿用现有解锁关系，无需新索引迁移。上文的原始类型供服务端使用。浏览器读取单局、尝试、事件、决策、请求和观测时经过字段白名单。决策标识以关系列为准，兼容旧版非 UUID 尝试。没有采集到的历史数据保持未知。
 
 自对弈需要一局终结，对抗需要相同 Run 和种子的两局均终结。完成、失败、取消算终结。只对已完成局开放座位真值，失败和中断尝试不开放私有投票动作。未开放时身份列表为空，决策的玩家、类型及关联模型等字段可能为空。未结算投票始终隐藏。当前运行或可恢复运行覆盖的同人数未完成种子，在配置预览中也隐藏座位。已看到的启动前预览、已下载文件和直接读库不受浏览器限制。

@@ -23,6 +23,9 @@ run: runId, revision, code, status, frozen snapshot with experiment, groups, sce
 game: runId + gameId, seed, pairId, pair and opening, players indexed by playerId, attempts indexed by gameAttemptId.
   missionResults contains settled counts only. Legal targets and strikes use zero-based player IDs.
 decision: runId + gameId + gameAttemptId + decisionId, playerId, kind, commitIndex (null = uncommitted),
+  profile contains o200k_base estimates for the base prompt. estimatedInput on calls includes retryTokens.
+  cachedTokens and reasoningTokens are provider subsets. token_modules shares exclude joinDelta.
+  profile 记录基础提示词估算，请求估算含重试增量。缓存、推理是子项。模块占比不含拼接差异。
   history, memory, experience and calls ordered by attemptIndex. No action text or votes.
   callId identifies a reservation. uncertain is excluded from confirmed sends. totalDerived marks inferred usage.
 end: runId, games, decisions, calls (reservations). Required count check.

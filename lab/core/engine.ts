@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {TokenAnalysis,analysisSchema} from "./token-analysis";
 import { metrics, proportion, proportionSchema } from "./evaluation";
 import { bootstrap } from "./statistics";
 import {
@@ -60,6 +61,7 @@ export const evaluationSchema = z
       )
       .min(2)
       .max(3),
+    tokenAnalysis:analysisSchema,
     metrics: z.array(rowSchema),
     effect: z
       .object({
@@ -116,11 +118,13 @@ export async function evaluate(
     all = new Performance(),
     paired = new Performance(),
     effects: number[] = [];
+  const analysis=new TokenAnalysis();
   const groups: Observations[] = [];
   let local: ReturnType<typeof usage>[] = [],
     ended = false,
     missingGroup = false;
   function flushGame() {
+    analysis.finishGame();
     if (!current || current.status !== "completed") return;
     const known = current.attempts.filter((a) => a.status === "completed").length === 1;
     groups.forEach((g, i) => g.finishGame(local[i]!, known && (!i || !missingGroup)));
@@ -202,6 +206,7 @@ export async function evaluate(
         q.missingGroup += d.calls.length;
         if (attempt.status === "completed" && d.calls.length) missingGroup = true;
       }
+      analysis.decision(current,d,attempt.status==="completed"&&current.status==="completed"&&current.attempts.filter(a=>a.status==="completed").length===1);
       q.decisions++;
       q.calls += d.calls.length;
       for (const c of d.calls) {
@@ -276,6 +281,7 @@ export async function evaluate(
     runId: run.runId,
     revision: run.revision,
     preset: run.snapshot.evaluation,
+    tokenAnalysis:analysis.result(),
     metrics: rows.items,
     effect,
     observations,

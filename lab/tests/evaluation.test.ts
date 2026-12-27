@@ -138,6 +138,7 @@ it("hand checks the 16 metrics, actual candidates, asymmetric token coverage and
   );
   const get = (id: MetricId, field: string, group: string | null = null) =>
     result.metrics.find((x) => x.id === id && x.field === field && x.group === group)!;
+  expect(result.tokenAnalysis.rows[0]).toMatchObject({calls:4,decisions:3,profiles:0,baseTokens:null,inputTokens:8,outputTokens:9,totalTokens:15,derived:3,perDecision:7.5,perGame:null});
   expect(get("G01", "balanced", "A").value).toBe(0.75);
   expect(get("G02", "good", "A").value).toBe(0.5);
   expect(get("G03", "evil", "A").value).toBe(1);

@@ -1,3 +1,4 @@
+import {preparePrompt} from "./prompt";
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { setMaxListeners } from "node:events";
@@ -33,6 +34,7 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
   const signal = AbortSignal.any([control.signal, local.signal]);
   setMaxListeners(0, signal);
   const current = new Map<number, TrackedDecision>();
+  const injected=new WeakMap<TrackedDecision,ReturnType<typeof preparePrompt>["memoryStats"]>();
   const changes = new Map<string, TrackedDecision>();
   const pending = new Set<Promise<unknown>>();
   let state = game.state;
@@ -84,12 +86,26 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
         if (connection) flush();
       }
       const model = game.modelFor(id);
+      const prepared=preparePrompt(req,game.promptFor(id));
+      d.observation.profile=prepared.profile;
+      injected.set(d,prepared.memoryStats);
+      const h=d.observation.history;
+      if(h){
+        h.fullSpeechCount=prepared.history.verbatim.length;
+        h.compressedSpeechCount=prepared.history.compressedCount;
+        h.droppedSpeechCount=h.originalSpeechCount-h.fullSpeechCount-h.compressedSpeechCount;
+        h.injectedHistoryChars=prepared.injectedHistoryChars;
+        h.compressionRatio=1-h.injectedHistoryChars/h.originalHistoryChars;
+        h.budgetTruncated ||= prepared.history.budgetTruncated;
+      }
       const started = performance.now();
       const task = connection ? queue.use(signal, () => {
-        const client = remoteClient(model, rng, d, connection, signal, sink, control.stop, pending, queue);
+        const client = remoteClient(model, rng, d, connection, signal, sink, control.stop, pending, queue,prepared.text);
         return client.decide({ ...req, maxRetries: model.maxRetries });
       }) : createMockAiClient(rng).decide({ ...req, maxRetries: 0 });
       const tracked = task.then(answer => {
+        // The orchestrator can only further restrict feedback from this final visible set.
+        if(!prepared.reviewable && answer.memoryUpdate?.predictionFeedback) delete answer.memoryUpdate.predictionFeedback;
         d.fallback = answer.fallback;
         return answer;
       }, err => {
@@ -129,8 +145,9 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
           if (!d || d.batchIndex!==batchIndex || d.kind!==t.decisionKind || d.auto) return;
           const {memoryStrategy,memoryWindowSize,availableMemoryEntries,injectedMemoryEntries,memoryContextChars,
             memoryTruncated,memoryUpdateStatus,memoryUpdateValidationFailed,reflection:r}=t;
-          d.observation.memory={memoryStrategy,memoryWindowSize,availableMemoryEntries,injectedMemoryEntries,
-            memoryContextChars,memoryTruncated,memoryUpdateStatus,memoryUpdateValidationFailed,
+          const actual=injected.get(d)??{injectedMemoryEntries,memoryContextChars};
+          d.observation.memory={memoryStrategy,memoryWindowSize,availableMemoryEntries,...actual,
+            memoryTruncated:memoryTruncated||actual.memoryContextChars<memoryContextChars,memoryUpdateStatus,memoryUpdateValidationFailed,
             reflection:r && {first:r.first,afterMission:r.afterMission,afterVote:r.afterVote,missions:r.missions,
               proposals:r.proposals,changedPlayers:r.changedPlayers,predictionMade:r.predictionMade,
               predictionStatus:r.predictionStatus,feedback:r.feedback}};

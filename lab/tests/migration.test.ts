@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync,mkdtempSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Database,schemaV1,schemaV2 } from "../server/database";
+import { Database,schemaV1,schemaV2,schemaV3 } from "../server/database";
 import { Manager } from "../server/manager";
 import { providerContext } from "../server/providers";
 import { resolveExperiment } from "../core/resolve";
@@ -20,6 +20,26 @@ function fixture() {
   return {root,path,sqlite};
 }
 
+it("upgrades v3 without losing observations or evaluations",()=>{
+  const {root,sqlite}=fixture();
+  sqlite.exec(schemaV2);sqlite.exec(schemaV3);
+  sqlite.exec(`INSERT INTO experiments VALUES('legacy','legacy','now','start');
+    INSERT INTO runs(runId,experimentId,status,schemaVersion,snapshot) VALUES('old','legacy','completed',3,'{}');
+    INSERT INTO evaluations VALUES('old',1,'4a.1','ready','{}',NULL);
+    INSERT INTO evaluation_pairs VALUES('old',42,'{}');`);
+  sqlite.close();
+  try{
+    const db=new Database(root);
+    try{
+      expect(db.one("PRAGMA user_version")).toEqual({user_version:4});
+      expect(db.one("SELECT experimentId FROM experiments")).toEqual({experimentId:"legacy"});
+      expect(db.one("SELECT data FROM evaluations_v3")).toEqual({data:"{}"});
+      expect(db.one("SELECT seed FROM evaluation_pairs_v3")).toEqual({seed:42});
+      expect(db.one("SELECT name FROM pragma_table_info('harness_observations') WHERE name='profile'")).toEqual({name:"profile"});
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+    }finally{db.close();}
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
 it("upgrades v1 in place without fabricating observations or changing the historical summary",async()=>{
   const {root,sqlite}=fixture();
   const id=randomUUID();
@@ -39,11 +59,13 @@ it("upgrades v1 in place without fabricating observations or changing the histor
     for(let i=0;i<2;i++){
       const m=new Manager(root,()=>builtins,providerContext(join(root,"none")));
       try {
-        expect(m.db.one("PRAGMA user_version")).toEqual({user_version:3});
+        expect(m.db.one("PRAGMA user_version")).toEqual({user_version:4});
         expect(m.records(id,"calls").items[0]?.parseStatus).toBeNull();
+        expect(m.records(id,"calls").items[0]?.cachedTokens).toBeNull();
         expect(m.db.all("PRAGMA foreign_key_check")).toEqual([]);
         expect(m.results(id)).toEqual({decisions:1});
         await m.idle();
+        expect(m.research.ready(id).tokenAnalysis.rows[0]).toMatchObject({profiles:0,baseTokens:null,totalTokens:8});
         expect(m.research.ready(id).quality).toMatchObject({invalid:1,valid:0,unknownDecisionGroup:1});
         expect(m.research.ready(id).metrics.find(m=>m.id==="R04")).toMatchObject({value:null,numerator:null,denominator:1,status:"unavailable"});
         expect(m.details(id).snapshot).toEqual(snapshot);
@@ -75,7 +97,7 @@ it("adds v3 to a v2 store atomically and preserves original submission relations
     }finally{check.close();}
     const db=new Database(root);
     try{
-      expect(db.one("PRAGMA user_version")).toEqual({user_version:3});
+      expect(db.one("PRAGMA user_version")).toEqual({user_version:4});
       expect(db.one("SELECT experimentId FROM experiments")).toEqual({experimentId:"existing"});
       expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
     }finally{db.close();}

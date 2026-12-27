@@ -1,4 +1,6 @@
 import { z } from "zod";
+import {resolvePrompt} from "./policy";
+import {tokenDeltas} from "./token-analysis";
 import type { Evaluation } from "./engine";
 import type { RunInput, Row } from "./research";
 export type Study = { run: RunInput; result: Evaluation & { generatedAt: string } };
@@ -43,7 +45,10 @@ const metricKey = (r: Row) => [r.id, r.scope, r.group ?? "all", r.field, r.unit]
 export function compare(studies: Study[], baselineRunId: string) {
   const base = studies.find((s) => s.run.runId === baselineRunId)!;
   const config = ({ run: r, result: e }: Study) => ({
-    snapshot: r.snapshot,
+    snapshot: {...r.snapshot,...Object.fromEntries((["groupA","groupB"] as const).map(key=>{
+      const g=r.snapshot[key];
+      return [key,g&&{...g,harness:{...g.harness,prompt:resolvePrompt(g.harness.prompt)}}];
+    }))},
     gitCommit: r.gitCommit,
     dirty: r.dirty,
     build: r.build,
@@ -88,7 +93,12 @@ export function compare(studies: Study[], baselineRunId: string) {
           return [];
         return [{ key, baseline: ref.value, current: row.value, delta: row.value - ref.value, unit: row.unit }];
       });
-      return { runId: s.run.runId, changes, warnings: [...warnings], deltas };
+      const left=base.result.tokenAnalysis, right=s.result.tokenAnalysis;
+      const compatible=left && right && left.version===right.version && left.tokenizer===right.tokenizer &&
+        base.result.evaluationVersion===s.result.evaluationVersion;
+      if(!compatible)warnings.add("version");
+      return { runId: s.run.runId, changes, warnings: [...warnings], deltas,
+        tokenDeltas:compatible?tokenDeltas(left.rows,right.rows,!!base.run.snapshot.groupB===!!s.run.snapshot.groupB):[] };
     });
   return { baselineRunId, studies, comparisons };
 }

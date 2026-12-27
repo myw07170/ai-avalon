@@ -1,3 +1,4 @@
+import {estimate} from "./prompt";
 import { randomUUID } from "node:crypto";
 import { createAiClient, type FetchFn } from "@/lib/ai/client";
 import type { RngFn } from "@/lib/game";
@@ -49,8 +50,12 @@ function observeBody(call: LlmCall, body: unknown, connection: Connection) {
   }
   if (!("usage" in body) || !body.usage || typeof body.usage !== "object") return;
   const usage = body.usage as Record<string, unknown>;
-  call.inputTokens = count(usage.prompt_tokens);
-  call.outputTokens = count(usage.completion_tokens);
+  const input = (usage.prompt_tokens_details??usage.input_tokens_details) as Record<string,unknown>|undefined;
+  const output = (usage.completion_tokens_details??usage.output_tokens_details) as Record<string,unknown>|undefined;
+  call.cachedTokens=count(input?.cached_tokens)??count(usage.cached_tokens);
+  call.reasoningTokens=count(output?.reasoning_tokens)??count(output?.thinking_tokens)??count(usage.reasoning_tokens)??count(usage.thinking_tokens);
+  call.inputTokens = count(usage.prompt_tokens)??count(usage.input_tokens);
+  call.outputTokens = count(usage.completion_tokens)??count(usage.output_tokens);
   call.totalTokens = count(usage.total_tokens);
   if (call.totalTokens === null && call.inputTokens !== null && call.outputTokens !== null) {
     call.totalTokens = count(call.inputTokens + call.outputTokens);
@@ -59,7 +64,7 @@ function observeBody(call: LlmCall, body: unknown, connection: Connection) {
 }
 
 export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision, connection: Connection,
-  signal: AbortSignal, sink: CallSink, stop: (reason: string) => void, pending: Set<Promise<unknown>>, queue:ProviderQueue) {
+  signal: AbortSignal, sink: CallSink, stop: (reason: string) => void, pending: Set<Promise<unknown>>, queue:ProviderQueue, prompt?:string) {
   async function send(url: string, init: RequestInit) {
     signal.throwIfAborted();
     init.signal?.throwIfAborted();
@@ -70,6 +75,12 @@ export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision
       status: "running", startedAt: new Date().toISOString(), errorCategory: null,
     };
     try {
+      if(decision.observation.profile && typeof init.body==="string"){
+        const {messages}=JSON.parse(init.body) as {messages:{content:string;reasoning_content?:string}[]};
+        // Lab disables Experience, so the first message is the base user prompt.
+        call.retryTokens=messages.slice(1).reduce((n,m)=>n+estimate(m.content)+estimate(m.reasoning_content??""),0);
+        call.estimatedInput=decision.observation.profile.estimatedInput+call.retryTokens;
+      }
       if (!sink.reserve(decision, call)) {
         // Allow the last paid requests to finish, including their usage, before stopping the run.
         await Promise.allSettled(Array.from(queue.requests));
@@ -109,6 +120,7 @@ export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision
     }
   }
   return createAiClient({
+    renderPrompt:prompt===undefined?undefined:()=>prompt,
     onPayloadParsed(index,status) {
       try { sink.parsed(decision.decisionId,index,status); }
       catch (error) { stop("storage_error"); throw error; }

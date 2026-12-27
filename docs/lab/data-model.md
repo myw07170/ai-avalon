@@ -99,3 +99,9 @@ v4 的 harness_observations.profile 保存分词器、版本、模块与完整�
 沿用现有解锁关系，无需新索引迁移。上文的原始类型供服务端使用。浏览器读取单局、尝试、事件、决策、请求和观测时经过字段白名单。决策标识以关系列为准，兼容旧版非 UUID 尝试。没有采集到的历史数据保持未知。
 
 自对弈需要一局终结，对抗需要相同 Run 和种子的两局均终结。完成、失败、取消算终结。只对已完成局开放座位真值，失败和中断尝试不开放私有投票动作。未开放时身份列表为空，决策的玩家、类型及关联模型等字段可能为空。未结算投票始终隐藏。当前运行或可恢复运行覆盖的同人数未完成种子，在配置预览中也隐藏座位。已看到的启动前预览、已下载文件和直接读库不受浏览器限制。
+
+## SQLite v6 · Replay
+
+v6 为追加迁移，保留以上 Full Game 契约。replay_sets、replay_sources、replay_samples、replay_answers 按数据集版本和样本键关联，来源为可失效的外部引用。replay_presets、replay_runs、replay_submissions 分别保存预设、冻结配置与评价缓存、幂等确认。replay_tasks、replay_checkpoints 按 Run、样本、组、重复关联。replay_steps 记录阶段与分词估算，replay_calls 关联各次实际请求。replay_events 记录状态和异常。
+
+同源 API 新增 /api/replay-datasets、/api/replay-presets、/api/replay-runs。前者支持 scan、preview、cancel、details、freeze、update、example、import 和 export。运行接口通过 prepare 生成 10 分钟有效的确认，POST 根资源提交，按运行 ID 读取 progress、results 或提交 inspect、pause、cancel、export。续跑与重跑通过 prepare 的 operation 和 sourceId 指定。

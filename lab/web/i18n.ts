@@ -1,4 +1,5 @@
 const zh = {
+  "Decision Replay":"决策回放", "Replay Datasets":"回放数据集",
   basic: "基础",
   detailed: "详细",
   incomplete_history: "公开历史不完整",

@@ -51,7 +51,8 @@ function check(condition: unknown): asserts condition {
 }
 
 // Reapply recorded legal actions only. Never regenerate a prompt or call a model on import.
-function verify(a: GameArchiveV1, snapshots: DecisionSnapshotV1[]) {
+export type Frame = {base:ReturnType<typeof createGame>; decision:GameArchiveV1["review"]["decisions"][number]};
+export function verify(a: GameArchiveV1, snapshots: DecisionSnapshotV1[], frames?:Frame[]) {
   const { game: g, selected, timeline, decisions } = a.review,
     { source, groundTruth: truth } = a;
   const { scenario, experiment } = source.snapshot;
@@ -270,6 +271,7 @@ function verify(a: GameArchiveV1, snapshots: DecisionSnapshotV1[]) {
               t.prompt.simulated === (experiment.executionMode === "mock"),
           );
       }
+      frames?.push({base,decision:d});
       state = reduce(state, d.committedAction, rng);
     }
   }

@@ -9,7 +9,7 @@ import { libraryPage, facets } from "./library-index";
 import { forbidden } from "../core/snapshot";
 
 const id = z.string().regex(/^[a-f0-9]{64}$/);
-const selection = z.union([
+export const selection = z.union([
   z.strictObject({ ids: z.array(id).nonempty() }),
   z.strictObject({ token: z.uuid(), exclude: z.array(id) }),
 ]);
@@ -43,7 +43,7 @@ export class LibraryService {
     this.sets.set(token, { ids, expires: Date.now() + 1800000 });
     return { token, total: ids.length, ids };
   }
-  private ids(input: Selection) {
+  ids(input: Selection) {
     if ("ids" in input) return Array.from(new Set(input.ids));
     const set = this.sets.get(input.token);
     if (!set || set.expires < Date.now()) throw new InvalidConfig("Selection expired.");

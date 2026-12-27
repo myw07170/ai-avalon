@@ -61,7 +61,7 @@ SQLite v5 在单局结算事务内登记完整胜局和负局。实验模式与 
 | groundTruth | `readGameArchive` 的真实身份、组别及刺杀信息，仅用于终局评价 |
 | review | 完成尝试、结局、时间线、动作和数值观测。与 `readDecisionSnapshot` 一起供已解锁的研究检查器使用 |
 
-`iterateDecisionScenarios` 按场景、动作及座位提取决策前数据，排除未提交、脱敏和必需字段缺失的样本。`iterateLearningSources` 返回公开或私人学习的来源引用，初始状态为 `not_started`。能力按实际覆盖数汇总，启用详细采集也不保证所有决策都有记忆或 Prompt。当前阶段不执行 Replay、生成经验或跨局写入。
+`iterateDecisionScenarios` 按场景、动作及座位提取决策前数据，排除未提交、脱敏和必需字段缺失的样本。`iterateLearningSources` 返回公开或私人学习的来源引用，初始状态为 `not_started`。能力按实际覆盖数汇总，启用详细采集也不保证所有决策都有记忆或 Prompt。[Decision Replay](decision-replay.md) 复用归档校验器，支持通过引擎校验的 basic 记录。选择多局后点击 Create Replay Dataset，或从决策检查器点击 Add to Replay Dataset。原局删除后，数据集独立副本仍保留。没有经验生成和跨局写入。
 
 | 来源 | 可用范围 |
 | --- | --- |

@@ -1,0 +1,93 @@
+.replay .panel {
+  display: grid;
+  gap: 14px;
+}
+.replay h1 {
+  margin-bottom: 12px;
+}
+.replay details {
+  margin: 0;
+}
+.replay .panel > button {
+  justify-self: start;
+}
+.replay progress,
+.replay meter {
+  display: block;
+  width: 100%;
+  height: 12px;
+  accent-color: var(--accent);
+}
+.rpGrid,
+.rpGroup,
+.rpGroupCards {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+}
+.rpGrid.metrics,
+.rpGroupCards {
+  grid-template-columns: repeat(auto-fit, minmax(min(295px, 100%), 1fr));
+}
+.rpGrid.metrics section {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+.rpSample {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.rpGroupCards {
+  margin-block: 12px;
+  align-items: start;
+}
+.rpGroupCards blockquote {
+  margin: 12px 0;
+  border-left: 3px solid var(--green);
+  padding-left: 12px;
+}
+.rpGroup {
+  grid-template-columns: auto 1fr 1fr auto auto;
+  align-items: end;
+}
+.rpGroup strong {
+  align-self: center;
+  color: var(--accent);
+}
+.replay button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--wash);
+  border-color: var(--accent);
+}
+.rpTags {
+  gap: 6px;
+}
+.rpTags button {
+  font-size: 0.85rem;
+  padding: 6px 10px;
+}
+.rpConfirm {
+  border-top: 3px solid var(--green);
+}
+.rpRange {
+  position: relative;
+  display: block;
+  height: 10px;
+  width: 140px;
+  background: linear-gradient(to right, #eef4fc 49.5%, var(--muted) 50%, #eef4fc 50.5%);
+}
+.rpRange i {
+  position: absolute;
+  top: 3px;
+  height: 4px;
+  background: var(--accent);
+}
+@media (max-width: 800px) {
+  .rpGroup {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rpGroup strong {
+    grid-column: 1/-1;
+  }
+}

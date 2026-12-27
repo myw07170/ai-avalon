@@ -96,6 +96,7 @@ export function impact(m: Manager, id: string) {
     throw new InvalidConfig("Wait for evaluation and export jobs.");
   const summary = {
     runId: id,
+    replayDatasets: count("SELECT count(DISTINCT dataset) n FROM replay_sources WHERE runId=?"),
     games: count("SELECT count(*) n FROM games WHERE runId=?"),
     planned: run.gameCount,
     library: count("SELECT count(*) n FROM game_library WHERE runId=?"),

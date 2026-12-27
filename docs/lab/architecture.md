@@ -1,5 +1,13 @@
 # AI Avalon Lab 架构与隔离
 
+## Decision Replay
+
+[使用与验证指南](decision-replay.md) · [场景注册表](../../lab/core/scenarios.ts) · [数据集](../../lab/server/replay-data.ts) · [执行](../../lab/runner/replay.ts) · [评价](../../lab/core/replay-evaluation.ts)
+
+SQLite v6 只增加 Replay 专用表。Manager 与 ReplayManager 共享活动运行名额、凭据隔离、预算事务、ProviderQueue 和导出队列。Full Game 保留原有运行记录 v5、评价 4b.2 及所有游戏索引。Replay 仅沿原始动作验证时序，不把测试结果提交给引擎。
+
+可信服务使用归档校验器的批次初始状态投影视图，核对本人快照并分别存储输入、来源校验记录和评价标签。Runner 只接收白名单请求、同一座位早期合法记录及受控的合法性检查与结算读取函数。执行器的重建步骤通过共享 Memory 协议提交本人增量。最终输出只送往研究记录。新场景在类型列表和 Scenario Adapter 注册表中定义提取、问题、解析、模拟和评分，附双语显示文案与测试。
+
 ## 对局历史与决策快照
 
 [Game Library](game-library.md) 由 Manager 在恢复时补索引，Telemetry 在每局完成事务内增量登记。普通查询只需摘要，独立归档按需物化。单局复盘和 Runs 共用相同的身份解锁检查及决策检查器。独立归档与删除操作由服务端管理，导出文件通过持久化清理任务回收。

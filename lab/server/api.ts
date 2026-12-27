@@ -1,3 +1,7 @@
+import { createReadStream } from "node:fs";
+import example from "../config/replay-example.jsonl?raw";
+import { filters } from "../core/replay";
+import { forbidden } from "../core/snapshot";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { z } from "zod";
@@ -19,6 +23,7 @@ import { setImmediate as yieldTurn } from "node:timers/promises";
 import { exportGame, importGame } from "./exchange";
 import { lightInspection, decisionDetail, runDecision, libraryInspection } from "./archives";
 import { impact, deleteRun } from "./lifecycle";
+import { selection } from "./library";
 import { Manager } from "./manager";
 
 export interface ApiOptions {
@@ -119,6 +124,97 @@ export function createApi({ root, envFile, port }: ApiOptions) {
       const path = req.url;
       const [route, search] = path?.split("?", 2) ?? [];
       const params = Object.fromEntries(new URLSearchParams(search));
+      if (route?.startsWith("/replay-")) {
+        const m = runs(),
+          r = m.replay,
+          sets = r.sets;
+        function reply(value: unknown) {
+          assertSafe(value);
+          return send(200, value);
+        }
+        const match = /^\/replay-runs\/([a-f0-9-]{36})\/(progress|results|inspect|pause|cancel|export)$/.exec(
+          route,
+        );
+        if (method === "GET") {
+          if (route === "/replay-datasets") return reply(sets.list());
+          if (route === "/replay-presets") return reply(r.presets());
+          if (route === "/replay-runs") return reply(r.list());
+          if (match && match[2] === "progress") return reply(r.progress(match[1]!));
+          if (match && match[2] === "results") return reply(r.results(match[1]!));
+        }
+        if (method === "POST") {
+          if (route === "/replay-datasets/import") {
+            if (req.headers["content-type"] !== "application/x-ndjson")
+              throw new InvalidConfig("Expected NDJSON");
+            const chunks: Buffer[] = [];
+            let bytes = 0;
+            for await (const chunk of req) {
+              bytes += chunk.length;
+              if (bytes > 256 * 1024 * 1024) throw new InvalidConfig("Dataset too large / 文件过大");
+              chunks.push(chunk);
+            }
+            try {
+              return reply(sets.import(Buffer.concat(chunks).toString("utf8")));
+            } catch {
+              throw new InvalidConfig("Invalid replay dataset / 数据集校验失败");
+            }
+          }
+          const body = await json(req);
+          assertSafe(body);
+          if (forbidden(body)) throw new InvalidConfig("Unsafe replay data.");
+          if (route === "/replay-datasets/example") return reply(sets.import(example));
+          if (route === "/replay-datasets/scan") return reply(sets.scan(body));
+          if (route === "/replay-datasets/preview") {
+            const q = z
+              .strictObject({ id: z.uuid(), filter: filters, page: z.int().nonnegative() })
+              .parse(body);
+            return reply(sets.preview(q.id, q.filter, q.page));
+          }
+          if (route === "/replay-datasets/cancel")
+            return reply(sets.cancel(z.object({ id: z.uuid() }).parse(body).id));
+          if (route === "/replay-datasets/freeze") return reply(sets.freeze(body));
+          if (route === "/replay-datasets/update") return reply(sets.update(body));
+          if (route === "/replay-datasets/details") {
+            const q = z.strictObject({ id: z.uuid(), key: z.string(), scan: z.boolean() }).parse(body);
+            return reply(sets.details(q.id, q.key, q.scan));
+          }
+          if (route === "/replay-datasets/export") {
+            const { id } = z.strictObject({ id: z.uuid(), confirm: z.literal(true) }).parse(body);
+            const text = sets.pack(id);
+            assertSafe(text);
+            res.writeHead(200, {
+              "Content-Type": "application/x-ndjson",
+              "Cache-Control": "no-store",
+              "Content-Disposition": 'attachment; filename="replay.jsonl"',
+            });
+            return res.end(text);
+          }
+          if (route === "/replay-presets") return reply(r.preset(body));
+          if (route === "/replay-runs/prepare") return reply(r.prepare(body));
+          if (route === "/replay-runs") return reply(r.launch(body));
+          if (match) {
+            const id = z.uuid().parse(match[1]),
+              op = match[2];
+            if (op === "inspect") return reply(r.inspect(id, body));
+            if (op === "pause" || op === "cancel") return reply(r.control(id, op));
+            if (op === "export") {
+              const q = z.strictObject({ detailed: z.boolean(), confirm: z.boolean() }).parse(body);
+              const study = r.study(id);
+              if ((q.detailed && !q.confirm) || !["completed", "cancelled", "failed"].includes(study.status))
+                throw new InvalidConfig("Confirm export after completion / 结束运行后确认导出");
+              const info = await m.exports.replay(study, q.detailed);
+              res.writeHead(200, {
+                "Content-Type": "application/zip",
+                "Content-Length": info.bytes,
+                "Content-Disposition": 'attachment; filename="replay-study.zip"',
+                "Cache-Control": "no-store",
+              });
+              return pipeline(createReadStream(info.file), res).catch(() => res.destroy());
+            }
+          }
+        }
+        return send(404, { error: "Unknown replay endpoint." });
+      }
       if (route?.startsWith("/game-library")) {
         const m = runs(),
           library = m.library;
@@ -141,6 +237,15 @@ export function createApi({ root, envFile, port }: ApiOptions) {
           if (route === "/game-library/import") return send(200, await importStream(req, m, assertSafe));
           const body = await json(req);
           assertSafe(body);
+          if (route === "/game-library/replay-impact") {
+            const ids = library.ids(selection.parse(body));
+            return send(200, {
+              retained: m.db.one<{ n: number }>(
+                "SELECT count(DISTINCT dataset) n FROM replay_sources WHERE archiveId IN (SELECT value FROM json_each(?))",
+                JSON.stringify(ids),
+              )!.n,
+            });
+          }
           if (route === "/game-library/select") return send(200, library.select(body));
           if (route === "/game-library/batch") return send(200, library.update(body));
           if (route === "/game-library/export") {

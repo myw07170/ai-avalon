@@ -12,6 +12,7 @@ import { Database, now } from "./database";
 import { Reports } from "./results";
 import { Research } from "./research";
 import { Exports } from "./exports";
+import {ReplayManager} from "./replay-manager";
 import { LibraryService } from "./library";
 import { indexExports, cleanExports } from "./lifecycle";
 import { backfill } from "./library-index";
@@ -38,6 +39,7 @@ const build = createHash("sha256").update(readFileSync(new URL(import.meta.url))
 type Active = { id:string; pausing:boolean; controller:AbortController; done:Promise<void>; elapsed:()=>number };
 
 export class Manager extends Reports {
+  readonly replay:ReplayManager;
   readonly library = new LibraryService(this);
   readonly research=new Research(this);
   readonly exports:Exports;
@@ -46,6 +48,7 @@ export class Manager extends Reports {
   private prepared = new Map<string, {input: Request; fingerprint:string; expires:number}>();
   constructor(root:string, private catalog:()=>Catalog, private provider:Provider, private transport?:Connection["transport"]) {
     super(new Database(root));
+    this.replay=new ReplayManager(this,build,()=>git("rev-parse","HEAD"),catalog,provider,transport,()=>!!this.active||this.closing);
     this.exports=new Exports(root,this.research,provider.assertSafe);
     for (const row of this.db.all<{runId:string;reason:string|null;elapsedMs:number}>(
       "SELECT runId,reason,elapsedMs FROM runs WHERE status IN ('planned','running','pausing')")) {
@@ -116,7 +119,7 @@ export class Manager extends Reports {
     const {token,acceptCharges} = confirm.parse(body);
     const previous = this.db.one<{runId:string;operation:string;sourceId:string|null}>("SELECT * FROM submissions WHERE token=?",token);
     if (previous && previous.operation === operation && previous.sourceId === (sourceId ?? null)) return this.get(previous.runId);
-    if (this.active || this.closing) throw new InvalidConfig("A run is active. Open Runs to check its progress.");
+    if (this.active || this.replay.active || this.closing) throw new InvalidConfig("A run is active. Open Runs to check its progress.");
     const prep = this.prepared.get(token);
     if (!prep || prep.expires < Date.now()) throw new InvalidConfig("Confirmation expired. Review the experiment again.");
     const {resolution,summary} = this.resolve(prep.input);
@@ -228,10 +231,10 @@ export class Manager extends Reports {
     }
     return this.get(id);
   }
-  async idle() { await this.active?.done; await this.research.idle(); }
+  async idle() { await this.active?.done; await this.replay.active?.done; await this.research.idle(); }
   async close() {
     if (this.closing) return;
-    this.closing = true;
+    this.closing = true; this.replay.close();
     if (this.active) this.stop(this.active,"interrupted");
     await this.idle();
     await this.exports.idle();

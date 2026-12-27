@@ -67,6 +67,27 @@ try {
   await page.locator(".selection").waitFor();
   await page.locator(".gameRow input").first().uncheck();
   await page.getByText("Selected · 3").waitFor();
+  await click("Create Replay Dataset");
+  await click("Scan scenarios");
+  await page.getByLabel("Sample limit · 0 = all").fill("12");
+  await click("Freeze dataset");
+  await click("New replay");
+  await click("Preview replay");
+  await click("Start replay");
+  await click("Paired comparison");
+  await click("Sample inspector");
+  await page.locator(".rpGroupCards").first().waitFor();
+  await screenshot("replay");
+  await click("Overview");
+  const bundle = page.waitForEvent("download");
+  await click("Export research ZIP · CSV / JSONL / Markdown");
+  assert(statSync(await (await bundle).path()).size > 1000);
+  await click("中文");
+  await page.getByText("场景指标", { exact: true }).waitFor();
+  await click("English");
+  await page.goto(origin + "/#game-library?level=detailed");
+  await click("Select all matches");
+  await page.locator(".gameRow input").first().uncheck();
   await click("★ Favorite");
   await page.waitForFunction(() => document.querySelectorAll(".star[aria-pressed=true]").length === 3);
   await button("Notes & tags").first().click();
@@ -88,6 +109,18 @@ try {
     messages.some((t) => t.includes("0 / 0 / 1 / 0")),
     messages.join(" "),
   );
+  await page.locator(".gameRow a").first().click();
+  await page.locator(".eventLink").first().click();
+  await click("Add to Replay Dataset");
+  await click("Scan scenarios");
+  await page.getByText("03 · Sample and split by game").waitFor();
+  await click("Cancel");
+  await click("Load offline example");
+  await page
+    .getByText(/Avalon · Offline 8/)
+    .first()
+    .waitFor();
+  await page.goto(origin + "/#game-library?level=detailed");
   await page.locator(".gameRow a").first().click();
   await page.locator(".eventLink").first().click();
   await click("Prompt");

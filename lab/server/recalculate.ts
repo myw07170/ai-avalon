@@ -6,6 +6,7 @@ import { deepStrictEqual } from "node:assert/strict";
 import { evaluate, type Evaluation } from "../core/engine";
 import { recordSchema, version, type ResearchRecord } from "../core/research";
 
+import { decodeReplay } from "./replay-export";
 async function main() {
   const file = process.argv[2];
   if (!file) throw Error("Expected records.jsonl");
@@ -29,6 +30,19 @@ async function main() {
   for (;;) {
     const line = await input.next();
     if (line.done) break;
+    if (JSON.parse(line.value).format === "replay-study-v1") {
+      await input.return?.();
+      const value = decodeReplay((await readFile(file, "utf8")).trim().split(/\r?\n/));
+      const expected = await readFile(join(dirname(file), "evaluations.json"), "utf8").catch((e) => {
+        if (e.code !== "ENOENT") throw e;
+      });
+      if (expected) {
+        deepStrictEqual(JSON.parse(JSON.stringify(value)), JSON.parse(expected));
+        console.error("Verified replay.");
+      }
+      console.log(JSON.stringify(value, null, 2));
+      return;
+    }
     results.push(await evaluate(records(line.value)));
   }
   if (!results.length) throw Error("Empty file");

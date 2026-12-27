@@ -1,5 +1,7 @@
 # AI Avalon Lab
 
+[Decision Replay 操作指南](../docs/lab/decision-replay.md) · 在 Replay Datasets 载入八场景离线示例，或从 Game Library 选择已有对局创建数据集。
+
 [Game Library 与 Decision Inspector](../docs/lab/game-library.md) · [Token 分析与四组离线基准](../docs/lab/token-analysis.md) · [分析和单局检查](../docs/lab/analysis.md) · [跨运行比较](../docs/lab/compare.md) · [Phase 5 检查清单](../docs/lab/phase-5-checklist.md)
 
 本地双语研究工作台。支持 Self-play、Harness vs Harness 和 Model vs Model 的批量执行、监控、暂停恢复、取消、中断续跑、逐决策观测及跨 Run 用量查询。默认离线 Mock。打开网页、保存和预览都不会触发模型调用。

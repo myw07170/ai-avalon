@@ -65,7 +65,7 @@ function observeBody(call: LlmCall, body: unknown, connection: Connection) {
   }
 }
 
-export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision, connection: Connection,
+export function remoteConfig(model: Model, rng: RngFn, decision: TrackedDecision, connection: Connection,
   signal: AbortSignal, sink: CallSink, stop: (reason: string) => void, pending: Set<Promise<unknown>>, queue:ProviderQueue, prompt?:string) {
   async function send(url: string, init: RequestInit) {
     signal.throwIfAborted();
@@ -136,9 +136,9 @@ export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision
       try { sink.finish(call); } catch (err) { stop("storage_error"); throw err; }
     }
   }
-  return createAiClient({
+  return {
     renderPrompt:prompt===undefined?undefined:()=>prompt,
-    onPayloadParsed(index,status) {
+    onPayloadParsed(index:number,status:NonNullable<LlmCall['parseStatus']>) {
       try { sink.parsed(decision.decisionId,index,status); }
       catch (error) { stop("storage_error"); throw error; }
     },
@@ -148,7 +148,7 @@ export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision
       enable_thinking: model.enableThinking,
       ...(model.enableThinking && model.thinkingBudget != null && { thinking_budget: model.thinkingBudget }),
     },
-    signal, rng, fetchFn(url, init) {
+    signal, rng, fetchFn(url:string, init:RequestInit) {
       const request = send(url, init);
       pending.add(request);
       queue.requests.add(request);
@@ -156,5 +156,8 @@ export function remoteClient(model: Model, rng: RngFn, decision: TrackedDecision
       request.then(done, done);
       return request;
     },
-  });
+  } satisfies Parameters<typeof createAiClient>[0];
+}
+export function remoteClient(...args:Parameters<typeof remoteConfig>){
+  return createAiClient(remoteConfig(...args))
 }

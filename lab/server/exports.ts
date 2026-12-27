@@ -1,10 +1,17 @@
+import { replayFiles } from "./replay-export";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, lstatSync, renameSync } from "node:fs";
 import { copyFile, lstat, mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { ZipFile } from "yazl";
-import { compare, exportSchema, type ExportJob, type ExportOptions, type Comparison } from "../core/comparison";
+import {
+  compare,
+  exportSchema,
+  type ExportJob,
+  type ExportOptions,
+  type Comparison,
+} from "../core/comparison";
 import { registry, version } from "../core/research";
 import { InvalidConfig } from "../core/resolve";
 import { checkDir } from "./store";
@@ -122,7 +129,8 @@ export class Exports {
       for (const runId of runIds) {
         const source = runs.find((r: { runId: string }) => r.runId === runId);
         const current = this.research.ready(runId);
-        if (current.revision !== source?.revision || current.generatedAt !== source.generatedAt) throw invalid();
+        if (current.revision !== source?.revision || current.generatedAt !== source.generatedAt)
+          throw invalid();
         if (
           scope !== "statistics" &&
           !["completed", "failed", "cancelled"].includes(this.research.input(runId).status)
@@ -140,13 +148,16 @@ export class Exports {
   create(raw: unknown) {
     const options = exportSchema.parse(raw);
     const comparison = this.compare(options.runIds, options.baselineRunId);
-    const limited = comparison.studies.some((s) => s.run.status === "paused" || s.run.status === "interrupted");
+    const limited = comparison.studies.some(
+      (s) => s.run.status === "paused" || s.run.status === "interrupted",
+    );
     if (limited && (options.format === "jsonl" || options.format === "bundle"))
       throw new InvalidConfig("Finish or cancel the run before exporting raw records.");
     const id = randomUUID();
-    this.research.db.transaction(()=>{
+    this.research.db.transaction(() => {
       this.research.db.write("INSERT INTO exports VALUES(?,'pending','[]')", id);
-      for(const run of options.runIds)this.research.db.write("INSERT INTO export_runs VALUES(?,?)",id,run);
+      for (const run of options.runIds)
+        this.research.db.write("INSERT INTO export_runs VALUES(?,?)", id, run);
     });
     this.tail = this.tail
       .then(() => this.build(id, options, comparison, limited))
@@ -154,6 +165,46 @@ export class Exports {
         this.research.db.write("UPDATE exports SET status='failed' WHERE exportId=?", id);
       });
     return this.get(id);
+  }
+  replay(study: import("../core/replay-evaluation").Study, detailed: boolean) {
+    const job = this.tail.then(async () => {
+      const files = replayFiles(study, detailed);
+      this.safe(files);
+      checkDir(this.root);
+      checkDir(this.base);
+      const id = randomUUID(),
+        dir = join(this.base, ".tmp-" + id),
+        target = join(this.base, id);
+      await mkdir(dir, { mode: 0o700 });
+      for (const [name, value] of Object.entries(files))
+        await writeFile(join(dir, name), value, { flag: "wx", mode: 0o600 });
+      const offline = import.meta.url.endsWith(".ts")
+        ? new URL("../.cache/offline/recalculate.mjs", import.meta.url)
+        : new URL("../offline/recalculate.mjs", import.meta.url);
+      await copyFile(offline, join(dir, "recalculate.mjs"));
+      const names = [...Object.keys(files), "recalculate.mjs", "manifest.json"];
+      await writeFile(
+        join(dir, "manifest.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          format: "replay-study-v1",
+          run: study.run,
+          detailed,
+          files: names,
+        }),
+      );
+      await zip(dir, names);
+      checkDir(this.base);
+      checkDir(dir);
+      renameSync(dir, target);
+      const file = join(target, "research.zip");
+      return { file, bytes: checkFile(file).size };
+    });
+    this.tail = job.then(
+      () => {},
+      () => {},
+    );
+    return job;
   }
   idle() {
     return this.tail;
@@ -165,7 +216,8 @@ export class Exports {
     const dir = join(this.base, ".tmp-" + id),
       target = join(this.base, id);
     await mkdir(dir, { mode: 0o700 });
-    const write = (name: string, value: string) => writeFile(join(dir, name), value, { flag: "wx", mode: 0o600 });
+    const write = (name: string, value: string) =>
+      writeFile(join(dir, name), value, { flag: "wx", mode: 0o600 });
     const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
     const { format, language } = options,
       bundle = format === "bundle";
@@ -212,7 +264,11 @@ export class Exports {
         await zip(dir, names);
         names.unshift("research.zip");
       }
-      const files = names.map((name) => ({ fileId: randomUUID(), name, bytes: checkFile(join(dir, name)).size }));
+      const files = names.map((name) => ({
+        fileId: randomUUID(),
+        name,
+        bytes: checkFile(join(dir, name)).size,
+      }));
       for (const { run } of data.studies)
         if (
           this.research.revision(run.runId) !== run.revision ||

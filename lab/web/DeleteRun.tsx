@@ -28,6 +28,7 @@ export function DeleteRun({ id, keep = false }: { id: string; keep?: boolean }) 
             l("Games / library / archived / evaluations", "对局 / 已收录 / 独立归档 / 评价") +
               "  " +
               [info.games, info.library, info.archived, info.evaluations].join(" / "),
+            l("Independent replay datasets retained", "保留的独立回放数据集") + " · " + info.replayDatasets,
             l("Research exports", "研究导出") + " · " + info.packages.length,
             packages,
             keep

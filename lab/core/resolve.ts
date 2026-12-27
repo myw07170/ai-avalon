@@ -14,7 +14,7 @@ function requireRef<T extends { id: string }>(list: readonly T[], id: string | n
   if (!found) throw new InvalidConfig(path + (id ? ": referenced preset is missing." : ": select a preset."));
   return found;
 }
-function resolveGroup(catalog: Catalog, group: Group, path: string) {
+export function resolveGroup(catalog: Catalog, group: Group, path: string) {
   const h = schemas.harnesses.parse(requireRef(catalog.harnesses, group.harnessPresetId, path + ".harnessPresetId"));
   const model = schemas.models.parse(requireRef(catalog.models, group.modelPresetId, path + ".modelPresetId"));
   const provider = requireRef(providers, model.providerProfileId, path + ".providerProfileId");

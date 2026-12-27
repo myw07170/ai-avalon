@@ -139,6 +139,24 @@ CREATE TABLE export_runs(exportId TEXT REFERENCES exports ON DELETE CASCADE,runI
 CREATE INDEX exports_run ON export_runs(runId);
 CREATE TABLE cleanup_jobs(exportId TEXT PRIMARY KEY,files TEXT);
 CREATE TABLE run_lineage(child TEXT PRIMARY KEY REFERENCES runs ON DELETE CASCADE,original TEXT);
+`,`
+CREATE TABLE replay_sets(id TEXT PRIMARY KEY, family TEXT, version INTEGER, name TEXT, frozen INTEGER, hidden INTEGER DEFAULT 0,
+ created TEXT, hash TEXT, options TEXT, summary TEXT, UNIQUE(family,version));
+CREATE TABLE replay_sources(dataset TEXT REFERENCES replay_sets ON DELETE CASCADE, archiveId TEXT, runId TEXT, hash TEXT, data BLOB,PRIMARY KEY(dataset,archiveId));
+CREATE INDEX replay_source ON replay_sources(runId);
+CREATE TABLE replay_samples(dataset TEXT REFERENCES replay_sets ON DELETE CASCADE, key TEXT, archiveId TEXT, meta TEXT, PRIMARY KEY(dataset,key));
+CREATE TABLE replay_answers(dataset TEXT,key TEXT,data TEXT,PRIMARY KEY(dataset,key),FOREIGN KEY(dataset,key) REFERENCES replay_samples ON DELETE CASCADE);
+CREATE TABLE replay_presets(id TEXT PRIMARY KEY,version INTEGER,data TEXT);
+CREATE TABLE replay_runs(id TEXT PRIMARY KEY, dataset TEXT REFERENCES replay_sets, status TEXT, created TEXT, elapsed INTEGER DEFAULT 0,
+ reason TEXT, revision INTEGER DEFAULT 0, reserved INTEGER DEFAULT 0, snapshot BLOB, evaluation BLOB);
+CREATE TABLE replay_submissions(token TEXT PRIMARY KEY, run TEXT REFERENCES replay_runs);
+CREATE TABLE replay_tasks(run TEXT REFERENCES replay_runs, key TEXT, arm INTEGER, rep INTEGER, status TEXT, data TEXT, PRIMARY KEY(run,key,arm,rep));
+CREATE TABLE replay_checkpoints(run TEXT REFERENCES replay_runs,key TEXT,arm INTEGER,rep INTEGER,data BLOB,PRIMARY KEY(run,key,arm,rep));
+CREATE TABLE replay_steps(id TEXT PRIMARY KEY,run TEXT REFERENCES replay_runs,key TEXT,arm INTEGER,rep INTEGER,phase TEXT,profile TEXT,elapsed REAL,status TEXT);
+CREATE INDEX replay_step_run ON replay_steps(run);
+CREATE TABLE replay_calls(id TEXT PRIMARY KEY,step TEXT REFERENCES replay_steps,data TEXT);
+CREATE INDEX replay_step_call ON replay_calls(step);
+CREATE TABLE replay_events(run TEXT REFERENCES replay_runs,time TEXT,message TEXT);
 `];
 
 export const now = () => new Date().toISOString();

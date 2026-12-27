@@ -65,3 +65,7 @@ seat 从 1 开始，玩家、尝试和提交序号从 0 开始。commitIndex 为
 ## 保护边界
 
 数据包含真实身份、组别与研究者填写的文本，只交给可信研究人员。不要在自由文本中填写私人内容或凭据。导出白名单只保留复算所需的结果和统计，排除动作正文、未结算投票、认证头、模型响应、私人记忆、推理、完整提示词和供应商错误正文。服务拒绝已知密钥及常见凭据格式。下载只接受清单对应的 UUID，禁止用户指定文件路径。
+
+## Decision Replay 研究包
+
+[Replay 复算说明](decision-replay.md#离线复算)适用于独立的 replay-study-v1。ZIP 包通过同一队列在临时目录生成并原子发布。samples、steps、calls、resources、metrics、pairs 为独立 CSV。JSONL 从运行快照开始，后接 trial 和 step，最后一行校验数量及摘要。数据集导出使用另外的 avalon-replay-v1，含原始轨迹和可用的私人状态，不能当作常规研究报告公开。

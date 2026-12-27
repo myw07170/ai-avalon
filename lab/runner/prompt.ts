@@ -16,7 +16,11 @@ export const estimate = (text: string) => countTokens(text, ordinary);
 type Request = AiDecisionRequest<AiDecisionKind>;
 
 // Intermediate strings are scoped to this seat's decision.
-export function preparePrompt(req: Request, input?: LabPromptConfig) {
+export function preparePrompt(
+  req: Request,
+  input?: LabPromptConfig,
+  task?: { decision: string; output: string; pairedEvidence?: string },
+) {
   const config = resolvePrompt(input),
     compact = config.expression === "compact";
   const policy = config.contextStrategy === "action_aware" ? config.actionPolicies[req.kind] : null;
@@ -85,6 +89,22 @@ export function preparePrompt(req: Request, input?: LabPromptConfig) {
       { copy, history },
     );
     if (facts < factCount) parts.facts += req.locale === "zh" ? "\n记录有省略。" : "\nPartial records.";
+    if (task) {
+      parts.decision = task.decision;
+      parts.output = task.output;
+      // Keep reflection evidence, remove instructions to submit a game move or update.
+      if (parts.reflection) {
+        parts.reflection = parts.reflection
+          .split("\n")
+          .filter(
+            (line) =>
+              line !== copy.reflection.fields &&
+              line !== copy.reflection.forecast &&
+              line !== copy.reflection.stage[req.kind],
+          )
+          .join("\n");
+      }
+    }
     if (omitted.has("facts") || facts < factCount) parts.perspective = null;
     for (const k of omitted) Object.assign(parts, { [k]: null });
     const modules: PromptProfile["modules"] = {};
@@ -103,7 +123,8 @@ export function preparePrompt(req: Request, input?: LabPromptConfig) {
     const prior = personal?.reflection?.prior;
     const reviewable = !!parts.reflection && !!prior && canReview(prior, view, history.visible);
     return {
-      text, parts,
+      text,
+      parts,
       modules,
       history,
       reviewable,
@@ -160,7 +181,9 @@ export function preparePrompt(req: Request, input?: LabPromptConfig) {
         while (current.modules[k]) {
           const cost = current.modules[k]!;
           const excess =
-            reason === "module" ? cost - rule.maxTokens : current.estimatedInput - policy.targetTokens;
+            reason === "module"
+              ? cost - rule.maxTokens
+              : current.estimatedInput + (task?.pairedEvidence !== undefined ? 160 : 0) - policy.targetTokens;
           if (excess <= 0) break;
           cuts[k] = reason;
           trim(k, rule.overflow, Math.max(0, 1 - excess / cost));
@@ -168,6 +191,13 @@ export function preparePrompt(req: Request, input?: LabPromptConfig) {
         }
       }
     }
+  }
+  // Reserve the same space on both sides. A result can never evict pre-test evidence.
+  if (task?.pairedEvidence) {
+    current.parts.decision = task.pairedEvidence + "\n" + current.parts.decision;
+    current.modules.decision = measure(current.parts.decision);
+    current.text = joinPrompt(current.parts);
+    current.estimatedInput = measure(current.text);
   }
   const { text, modules, estimatedInput, history, reviewable } = current;
   const excessTokens = policy ? Math.max(0, estimatedInput - policy.targetTokens) : 0;

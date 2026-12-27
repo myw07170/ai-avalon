@@ -9,6 +9,7 @@ import { DeleteRun } from "./DeleteRun";
 import "./archive.css";
 
 type Row = LibraryPage["items"][number];
+import { createDataset } from "./Replay";
 const base = "game-library";
 const headers = { "X-Avalon-Lab": "1" };
 const filters = [
@@ -40,6 +41,9 @@ function Archive({ id }: { id: string }) {
   return (
     <>
       <div className="heading">
+        <button onClick={() => createDataset({ selection: { ids: [id] } })}>
+          {l("Create Replay Dataset", "创建回放数据集")}
+        </button>
         <a href="#game-library">← {t("Game Library")}</a>
         {linked ? (
           <a
@@ -151,8 +155,17 @@ function Collection({ notify }: { notify: (s: string) => void }) {
               "删除独立归档？没有来源运行的对局将永久丢失。",
             )
           : "";
-    if (confirmText && !confirm(confirmText + " (" + count + ")")) return;
     void perform(async () => {
+      let extra = "";
+      if (op === "deleteArchive") {
+        const { retained } = await api<{ retained: number }>(
+          base + "/replay-impact",
+          "POST",
+          single ? { ids: [single.archiveId] } : selection,
+        );
+        extra = "\n" + l("Independent replay datasets retained", "保留的独立回放数据集") + " · " + retained;
+      }
+      if (confirmText && !confirm(confirmText + " (" + count + ")" + extra)) return;
       const r = await api<{ updated: number }>(base + "/batch", "POST", {
         selection: single ? { ids: [single.archiveId] } : selection,
         op,
@@ -344,6 +357,9 @@ function Collection({ notify }: { notify: (s: string) => void }) {
               <strong>
                 {l("Selected", "已选择")} · {count}
               </strong>
+              <button className="primary" onClick={() => createDataset({ selection })}>
+                {l("Create Replay Dataset", "创建回放数据集")}
+              </button>
               <button onClick={clear}>{l("Clear", "清空")}</button>
               <button onClick={() => batch("edit", { annotations: { favorite: true } })}>
                 ★ {l("Favorite", "收藏")}

@@ -94,7 +94,7 @@ it("upgrades v3 without losing observations or evaluations",()=>{
   try{
     const db=new Database(root);
     try{
-      expect(db.one("PRAGMA user_version")).toEqual({user_version:5});
+      expect(db.one("PRAGMA user_version")).toEqual({user_version:6});
       expect(db.one("SELECT experimentId FROM experiments")).toEqual({experimentId:"legacy"});
       expect(db.one("SELECT data FROM evaluations_v3")).toEqual({data:"{}"});
       expect(db.one("SELECT seed FROM evaluation_pairs_v3")).toEqual({seed:42});
@@ -122,7 +122,7 @@ it("upgrades v1 in place without fabricating observations or changing the histor
     for(let i=0;i<2;i++){
       const m=new Manager(root,()=>builtins,providerContext(join(root,"none")));
       try {
-        expect(m.db.one("PRAGMA user_version")).toEqual({user_version:5});
+        expect(m.db.one("PRAGMA user_version")).toEqual({user_version:6});
         expect(m.records(id,"calls").items[0]?.parseStatus).toBeNull();
         expect(m.records(id,"calls").items[0]?.cachedTokens).toBeNull();
         expect(m.db.all("PRAGMA foreign_key_check")).toEqual([]);
@@ -160,7 +160,7 @@ it("adds v3 to a v2 store atomically and preserves original submission relations
     }finally{check.close();}
     const db=new Database(root);
     try{
-      expect(db.one("PRAGMA user_version")).toEqual({user_version:5});
+      expect(db.one("PRAGMA user_version")).toEqual({user_version:6});
       expect(db.one("SELECT experimentId FROM experiments")).toEqual({experimentId:"existing"});
       expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
     }finally{db.close();}

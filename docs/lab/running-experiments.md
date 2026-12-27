@@ -75,3 +75,7 @@ From 和 Through 按浏览器本地日期选择，包含结束日。只汇总区
 遇到启动冲突请检查是否已有 Lab 服务占用数据目录或端口。确认过期或 Preset 变化时重新检查配置。凭据错误请检查 Lab 专属文件并重启。遇到 storage_error 先检查磁盘空间和目录权限，保留原始文件，避免直接删除数据库。
 
 运行详情可直接收藏 `#runs/{id}/monitor`。同级子页为 results、games、configuration、export。筛选和尝试保留在地址中。另见[结果与检查器](analysis.md)、[跨运行比较](compare.md)及[正式实验前检查](phase-5-checklist.md)。
+
+## Decision Replay
+
+完整对局沿用以上运行流程。局部决策对照使用独立的 [Replay Datasets 与 Decision Replay](decision-replay.md)，从 Game Library 批量提取或从 Decision Inspector 添加。两类实验共享一个活动运行名额，各自保存预设、记录与请求预算。

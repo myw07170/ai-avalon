@@ -376,6 +376,7 @@ function Panel({
   }
 }
 
+import { createDataset } from "./Replay";
 export function Decisions({ x, path, Usage }: { x: Inspection; path: string; Usage: Usage }) {
   const q = query(),
     players = x.game.players;
@@ -447,6 +448,20 @@ export function Decisions({ x, path, Usage }: { x: Inspection; path: string; Usa
         <h2>
           {l("Decision Inspector", "决策检查器")} · {list.length}
         </h2>
+        {current && current.commitIndex != null && x.game.visible && x.selected?.status === "completed" && (
+          <button
+            onClick={() =>
+              createDataset({
+                decision: current.decisionId,
+                ...(path.startsWith("game-library/")
+                  ? { selection: { ids: [path.split("/")[1]] } }
+                  : { run: x.game.runId, game: x.game.gameId, attempt: current.gameAttemptId }),
+              })
+            }
+          >
+            {l("Add to Replay Dataset", "添加到回放数据集")}
+          </button>
+        )}
         <button onClick={() => update({ full: full ? "" : 1 })}>
           {full ? l("Exit full screen", "退出全屏") : l("Full screen", "全屏")}
         </button>
@@ -504,13 +519,13 @@ export function Decisions({ x, path, Usage }: { x: Inspection; path: string; Usa
           <div className="detail" ref={ref}>
             <div className="row">
               <button disabled={!index} onClick={() => go(list[index - 1])}>
-                ← {l("Previous","上一条")}
+                ← {l("Previous", "上一条")}
               </button>
               <b>
                 {index + 1} / {list.length}
               </b>
               <button disabled={!list[index + 1]} onClick={() => go(list[index + 1])}>
-                {l("Next","下一条")} →
+                {l("Next", "下一条")} →
               </button>
               {current.playerId != null && (
                 <>

@@ -246,7 +246,8 @@ export function runDecision(m: Manager, run: string, game: string, attempt: stri
       attempt,
       decision,
     )?.status;
-  return { decision: visible ? d : { ...d, committedAction: null }, trace, traceStatus };
+  const use=allowed?m.db.one<{data:string}>("SELECT data FROM experience_uses WHERE id=? AND run=?",decision,run):undefined;
+  return { decision: visible ? d : { ...d, committedAction: null }, trace, traceStatus,...(use&&{use:JSON.parse(use.data)}) };
 }
 export function* iterateDecisionScenarios(
   m: Manager,

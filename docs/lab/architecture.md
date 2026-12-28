@@ -1,5 +1,14 @@
 # AI Avalon Lab 架构与隔离
 
+## 手动经验学习与只读实验
+
+[经验操作指南](experience.md) · [SQLite v7](data-model.md)
+
+1. Game Library 独立收录有效终局。服务端 [Learning](../../lab/server/learning.ts) 只接受显式确认的任务。estimate 和 prepare 读取归档、检查访问权限、构造请求并估算，不发送模型请求。发送前按任务事务预留，恢复只处理未发送步骤。启动时将未结算发送标为 unknown。
+2. [输入构造](../../lab/server/learning-input.ts) 校验归档、白名单提取公开事件、按本人筛选已提交决策。详细模式复用共享 Reviewer 和 Curator，跨座位整理仅用校验后的候选与反馈。库与历史由 [Libraries](../../lab/server/experience.ts) 管理，审核和写入共享事务。没有账号连接或赛后学习回调。
+3. [组级冻结](../../lab/server/frozen.ts) 在预览检查来源、候选容量与泄漏，在确认时持久化。完整游戏通过可信分发层由本人座位确定组，避免传递一份全局经验。Replay 在测试阶段走相同[检索器](../../lab/runner/experience.ts)，重建阶段保持原有策略。游戏随机数与经验抽样独立。
+4. 最终 Prompt 决定实际可引用集合。Token Profiler、Inspector、评价和研究包按实际可见集合记录。来源任务与实验费用分别统计。导入、编辑预设、重算和恢复实验不会启动学习。
+
 ## Decision Replay
 
 [使用与验证指南](decision-replay.md) · [场景注册表](../../lab/core/scenarios.ts) · [数据集](../../lab/server/replay-data.ts) · [执行](../../lab/runner/replay.ts) · [评价](../../lab/core/replay-evaluation.ts)

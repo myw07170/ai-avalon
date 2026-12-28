@@ -6,6 +6,7 @@ import { mkdirSync,mkdtempSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database,schemaV1,schemaV2,schemaV3,schemaV4 } from "../server/database";
+import {migrations} from "../server/database";
 import { Manager } from "../server/manager";
 import { providerContext } from "../server/providers";
 import { resolveExperiment } from "../core/resolve";
@@ -13,6 +14,40 @@ import { builtins } from "../config/builtins";
 
 import {exportGame,importGame} from '../server/exchange';
 import {backfill,libraryPage} from "../server/library-index";
+
+it("upgrades v5 archives and keeps annotations without creating learning tasks", () => {
+  const {root, sqlite} = fixture();
+  try {
+    migrations.slice(1, 5).forEach(sql => sqlite.exec(sql));
+    sqlite.exec(`PRAGMA user_version=5;
+      INSERT INTO game_library(archiveId,runId,gameId,source) VALUES('old','run','game-1-1',0);
+      INSERT INTO game_annotations VALUES('old',1,'saved before replay');`);
+    sqlite.close();
+    const db = new Database(root);
+    try {
+      expect(db.one("PRAGMA user_version")).toEqual({user_version:7});
+      expect(db.one("SELECT * FROM game_annotations")).toEqual({archiveId:"old",favorite:1,note:"saved before replay"});
+      expect(db.all("SELECT * FROM learning_jobs")).toEqual([]);
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+    } finally { db.close(); }
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+it("upgrades a populated v6 database without changing Replay or scheduling learning",()=>{
+ const {root,sqlite}=fixture();
+ try{
+  migrations.slice(1,6).forEach(sql=>sqlite.exec(sql));
+  sqlite.exec("INSERT INTO replay_presets VALUES('example',2,'{}'); PRAGMA user_version=6");
+  sqlite.close();
+  const db=new Database(root);
+  try{
+   expect(db.one("PRAGMA user_version")).toEqual({user_version:7});
+   expect(db.one("SELECT * FROM replay_presets")).toEqual({id:"example",version:2,data:"{}"});
+   expect(db.all("SELECT * FROM learning_jobs")).toEqual([]);
+   expect(db.all("PRAGMA foreign_key_check")).toEqual([])
+  }finally{db.close()}
+ }finally{rmSync(root,{recursive:true,force:true})}
+});
 
 function fixture() {
   const root=mkdtempSync(join(tmpdir(),"lab-upgrade-"));
@@ -94,7 +129,7 @@ it("upgrades v3 without losing observations or evaluations",()=>{
   try{
     const db=new Database(root);
     try{
-      expect(db.one("PRAGMA user_version")).toEqual({user_version:6});
+      expect(db.one("PRAGMA user_version")).toEqual({user_version:7});
       expect(db.one("SELECT experimentId FROM experiments")).toEqual({experimentId:"legacy"});
       expect(db.one("SELECT data FROM evaluations_v3")).toEqual({data:"{}"});
       expect(db.one("SELECT seed FROM evaluation_pairs_v3")).toEqual({seed:42});
@@ -122,7 +157,7 @@ it("upgrades v1 in place without fabricating observations or changing the histor
     for(let i=0;i<2;i++){
       const m=new Manager(root,()=>builtins,providerContext(join(root,"none")));
       try {
-        expect(m.db.one("PRAGMA user_version")).toEqual({user_version:6});
+        expect(m.db.one("PRAGMA user_version")).toEqual({user_version:7});
         expect(m.records(id,"calls").items[0]?.parseStatus).toBeNull();
         expect(m.records(id,"calls").items[0]?.cachedTokens).toBeNull();
         expect(m.db.all("PRAGMA foreign_key_check")).toEqual([]);
@@ -160,7 +195,7 @@ it("adds v3 to a v2 store atomically and preserves original submission relations
     }finally{check.close();}
     const db=new Database(root);
     try{
-      expect(db.one("PRAGMA user_version")).toEqual({user_version:6});
+      expect(db.one("PRAGMA user_version")).toEqual({user_version:7});
       expect(db.one("SELECT experimentId FROM experiments")).toEqual({experimentId:"existing"});
       expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
     }finally{db.close();}

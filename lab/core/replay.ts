@@ -106,6 +106,7 @@ export const experiment = z
     concurrency: positive.max(256),
     requestConcurrency: positive.max(256),
     maxApiCalls: positive,
+    independentTest:z.boolean().optional(),
     experienceSnapshot: z.null().default(null),
   })
   .refine((e) => e.baseline < e.groups.length);

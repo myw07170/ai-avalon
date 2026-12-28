@@ -101,7 +101,7 @@ export function PromptEditor({ h, change }: { h: Harness; change: (h: Harness) =
             const patch = (p: Partial<typeof rule>) =>
               set({ modules: { ...current.modules, [k]: { ...rule, ...p } } });
             const inactive =
-              k === "experience" ||
+              (k === "experience" && !h.experience.use) ||
               (k === "persona" && !h.context.includePersona) ||
               (k === "perspective" && !h.context.includePerspective) ||
               (k === "memory" && h.memory.strategy === "none") ||

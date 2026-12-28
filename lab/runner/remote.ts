@@ -79,15 +79,17 @@ export function remoteConfig(model: Model, rng: RngFn, decision: TrackedDecision
     try {
       if(decision.observation.profile && typeof init.body==="string"){
         const {messages}=JSON.parse(init.body) as {messages:{role:string;content:string;reasoning_content?:string}[]};
+        const first=messages[0]?.role==="system"?1:0;
+        const system=first?estimate(messages[0]!.content):0;
+        if(decision.use)decision.use.systemTokens=system;
         const t=decision.trace;
         if(t){
-          const feedback=safeText(messages.slice(1).filter(m=>m.role==="user").map(m=>m.content),connection);
-          if(!feedback || (t.prompt && messages[0]?.content!==t.prompt.text)){t.redacted=true;t.prompt=null}
+          const feedback=safeText(messages.slice(first+1).filter(m=>m.role==="user").map(m=>m.content),connection);
+          if(!feedback || (t.prompt && messages[first]?.content!==t.prompt.text)){t.redacted=true;t.prompt=null}
           t.requests.push({attemptIndex:call.attemptIndex,feedback:feedback??[],output:null});
         }
-        // Lab disables Experience, so the first message is the base user prompt.
-        call.retryTokens=messages.slice(1).reduce((n,m)=>n+estimate(m.content)+estimate(m.reasoning_content??""),0);
-        call.estimatedInput=decision.observation.profile.estimatedInput+call.retryTokens;
+        call.retryTokens=messages.slice(first+1).reduce((n,m)=>n+estimate(m.content)+estimate(m.reasoning_content??""),0);
+        call.estimatedInput=decision.observation.profile.estimatedInput+system+call.retryTokens;
       }
       if (!sink.reserve(decision, call)) {
         // Allow the last paid requests to finish, including their usage, before stopping the run.
@@ -112,6 +114,11 @@ export function remoteConfig(model: Model, rng: RngFn, decision: TrackedDecision
         observeBody(call, body, connection);
         parsed = typeof body?.choices?.[0]?.message?.content === "string";
         const t=decision.trace;
+        if(decision.use&&response.ok&&parsed){
+          const obj=extractJson(body.choices[0].message.content) as {usedExperienceIds?:unknown}|undefined;
+          const ids=obj?.usedExperienceIds;
+          decision.use.declared=Array.isArray(ids)?ids.length:ids===undefined?0:1
+        }
         if(t&&response.ok&&parsed){
           const data=AI_SCHEMAS[decision.kind].safeParse(extractJson(body.choices[0].message.content));
           if(data.success){

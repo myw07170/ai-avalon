@@ -1,5 +1,7 @@
 # Preset 管理与实验预览
 
+[经验配置与五个实验模板](experience.md)适用于完整游戏和 Replay。Harness 的 experience.learn 固定关闭。experience.use 开启时需提供 retrieval.source，配置中只保存库或快照 ID。模型费率为可选的每百万 Token 单价，变更仅影响后续新实验。
+
 实验预设支持 `traceDetailLevel`，旧预设缺省按 `basic` 启动。`detailed` 会写入脱敏的私人快照，占用更多磁盘。历史冻结快照保持原样，重跑沿用原选择。见[对局检查](game-library.md)。
 
 Harness 可选 `prompt`，旧预设按双 standard 解析。表达与上下文策略独立，开启 action_aware 后可逐动作调整可选模块、上限、顺序及裁剪方式。保存时保留未激活的编辑值。新 Run 只冻结生效配置，关闭动作策略时其预算恢复为统一默认值参与比较。旧快照原样保留。操作步骤和差异字段见 [Token 实验](token-analysis.md)。

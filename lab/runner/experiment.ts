@@ -1,3 +1,5 @@
+import type {ExperienceSnapshot} from "@/lib/ai/harness/experience";
+import {retrieve,visible,counts} from "./experience";
 import {traceCollector,safeText} from "./trace";
 import {preparePrompt} from "./prompt";
 import { randomUUID } from "node:crypto";
@@ -28,7 +30,7 @@ export interface RunControl {
 const utc = () => new Date().toISOString();
 
 async function play(game: PlannedGame, sink: GameSink, control: RunControl,
-  queue: ProviderQueue, resolution:Resolution, connection?: Connection) {
+  queue: ProviderQueue, resolution:Resolution, connection?: Connection,pools:(ExperienceSnapshot|undefined)[]=[]) {
   const attempt = randomUUID();
   if (!sink.begin(game, attempt)) return;
   const local = new AbortController();
@@ -80,7 +82,10 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
     return d;
   }
   const route = (rng: RngFn): AiClient => ({
-    decide(req) {
+    decide(original) {
+      const arm=game.preview.seats[original.view.selfId]!.groupId==="A"?0:1;
+      const group=arm===0?resolution.snapshot.groupA:resolution.snapshot.groupB!;
+      const {req,use,required}=retrieve(original,group,pools[arm],[game.preview.seed,batchIndex,original.view.selfId,original.kind].join("/"));
       const id = req.view.selfId;
       const d = start(id, req.kind, false);
       if (req.kind === "ASSASSINATION") {
@@ -88,7 +93,8 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
         if (connection) flush();
       }
       const model = game.modelFor(id);
-      const prepared=preparePrompt(req,game.promptFor(id));
+      const prepared=preparePrompt(req,game.promptFor(id),undefined,required);
+      visible(req,use,prepared.parts.experience);d.use=use;
       d.observation.profile=prepared.profile;
       collector?.start(d,state,req,prepared);
       injected.set(d,prepared.memoryStats);
@@ -108,6 +114,11 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
         return client.decide({ ...req, maxRetries: model.maxRetries });
       }) : createMockAiClient(rng).decide({ ...req, maxRetries: 0 });
       const tracked = task.then(answer => {
+        if(use){
+          use.used=answer.usedExperienceIds??[];use.invalid=!!answer.invalidExperienceIds;
+          if(!connection)use.declared=use.used.length;
+          delete answer.debug
+        }
         collector?.answer(d,answer);
         // The orchestrator can only further restrict feedback from this final visible set.
         if(!prepared.reviewable && answer.memoryUpdate?.predictionFeedback) delete answer.memoryUpdate.predictionFeedback;
@@ -131,7 +142,7 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
     const final = await runGame({
       state, rng: game.rng, locale: game.preview.locale, signal,
       isolatedRng: true, clientForTurn: route, client: route(game.rng),
-      harnessByPlayer: Object.fromEntries(game.harnesses.entries()),
+      harnessByPlayer: Object.fromEntries(game.harnesses.map((h,i)=>[i,h.experience?.use?{...h,experience:{...h.experience,use:false,learn:false}}:h])),
       hooks: {
         async beforeBatch() {
           batchIndex++;
@@ -194,6 +205,12 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
               d.committedAction = action;
             }
           }
+          if(d.use){
+            if(submitting.rescued||submitting.result.fallback)d.use.used=[];
+            Object.assign(d.observation.experience!,counts(d.use));
+            const {eligible,injected,used,invalid,chars}=d.use;
+            submitting.experienceTrace={eligible,injected,used,invalid,chars}
+          }
           collector?.commit(d,submitting);
           track(d);
           if(collector)flush();
@@ -224,7 +241,7 @@ async function play(game: PlannedGame, sink: GameSink, control: RunControl,
   }
 }
 
-export async function executeExperiment(resolution: Resolution, sink: GameSink, control: RunControl, connection?: Connection) {
+export async function executeExperiment(resolution: Resolution, sink: GameSink, control: RunControl, connection?: Connection,pools:(ExperienceSnapshot|undefined)[]=[]) {
   const { concurrency, requestConcurrency, executionMode } = resolution.snapshot.experiment;
   if ((executionMode === "remote") !== !!connection) throw new Error("Execution mode mismatch");
   const games = planGames(resolution);
@@ -234,7 +251,7 @@ export async function executeExperiment(resolution: Resolution, sink: GameSink, 
       while (!control.signal.aborted && !control.pausing()) {
         const item = games.next();
         if (item.done) break;
-        await play(item.value, sink, control, queue, resolution, connection);
+        await play(item.value, sink, control, queue, resolution, connection,pools);
         await yieldTurn();
       }
     } catch { control.stop("storage_error"); }

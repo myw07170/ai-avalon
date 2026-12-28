@@ -1,5 +1,7 @@
 # AI Avalon Lab
 
+[手动学习与经验对照实验](../docs/lab/experience.md) · 在 Game Library 选择历史局，预检并确认生成。在 Learning Jobs 审核后，进入 Experience Libraries 冻结快照，用于完整游戏或 Replay。
+
 [Decision Replay 操作指南](../docs/lab/decision-replay.md) · 在 Replay Datasets 载入八场景离线示例，或从 Game Library 选择已有对局创建数据集。
 
 [Game Library 与 Decision Inspector](../docs/lab/game-library.md) · [Token 分析与四组离线基准](../docs/lab/token-analysis.md) · [分析和单局检查](../docs/lab/analysis.md) · [跨运行比较](../docs/lab/compare.md) · [Phase 5 检查清单](../docs/lab/phase-5-checklist.md)
@@ -12,7 +14,7 @@
 
 ## 对局历史与决策检查
 
-Game Library 自动收录有效终局。默认 basic 只做轻量观测。若需检查私人记忆、Prompt 和模型显式理由，请在实验配置中选择 detailed。首次升级到 SQLite v5 前停服备份整个 `lab-data/`。详见[归档、权限与删除指南](../docs/lab/game-library.md)。
+Game Library 自动收录有效终局。默认 basic 只做轻量观测。若需检查私人记忆、Prompt 和模型显式理由，请在实验配置中选择 detailed。首次升级到 SQLite v7 前停服备份整个 `lab-data/`。详见[归档、权限与删除指南](../docs/lab/game-library.md)。
 
 ## 评价与研究导出
 
@@ -68,7 +70,7 @@ pnpm.cmd run test:stress
 
 进入 Runs 的单次运行，点击 Pause 后停止开新局。等待 pausing 变为 paused 再关闭服务。在途游戏仍可能消耗请求。暂停后可执行其他实验。Resume 使用原配置和剩余预算，Remote 需要重新授权。中断后也能用 Cancel Run 永久终止续跑。Run Again 按原快照从头开始，另计一次运行。
 
-Usage 按实验列出运行次数、种子、局数和用量，点实验查看各次 Run，再点 Run 查看 Provider 和模型。日期仅作筛选。SQLite v1/v2 在启动时自动迁移到 v3，建议首次升级前停服备份整个 `lab-data/runs/`。旧记录没有的新观测保持未知。原始记录的分页接口和统计口径见[数据契约](../docs/lab/data-model.md)。
+Usage 按实验列出运行次数、种子、局数和用量，点实验查看各次 Run，再点 Run 查看 Provider 和模型。日期仅作筛选。SQLite v1–v6 在启动时自动迁移到 v7，建议首次升级前停服备份整个 `lab-data/runs/`。旧记录没有的新观测保持未知。原始记录的分页接口和统计口径见[数据契约](../docs/lab/data-model.md)。
 
 ## 本地配置
 

@@ -1,3 +1,6 @@
+import {bindGame,bind,persist} from "./frozen";
+import { Libraries } from "./experience";
+import { Learning } from "./learning";
 import { execFileSync } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -39,6 +42,9 @@ const build = createHash("sha256").update(readFileSync(new URL(import.meta.url))
 type Active = { id:string; pausing:boolean; controller:AbortController; done:Promise<void>; elapsed:()=>number };
 
 export class Manager extends Reports {
+  readonly libraries:Libraries;
+  readonly learning:Learning;
+  busy(){return !!this.active||!!this.replay.active||this.closing}
   readonly replay:ReplayManager;
   readonly library = new LibraryService(this);
   readonly research=new Research(this);
@@ -46,9 +52,11 @@ export class Manager extends Reports {
   private active?: Active;
   private closing = false;
   private prepared = new Map<string, {input: Request; fingerprint:string; expires:number}>();
-  constructor(root:string, private catalog:()=>Catalog, private provider:Provider, private transport?:Connection["transport"]) {
+  constructor(root:string, readonly catalog:()=>Catalog, readonly provider:Provider, readonly transport?:Connection["transport"]) {
     super(new Database(root));
-    this.replay=new ReplayManager(this,build,()=>git("rev-parse","HEAD"),catalog,provider,transport,()=>!!this.active||this.closing);
+    this.libraries=new Libraries(this.db,provider.assertSafe);
+    this.learning=new Learning(this);
+    this.replay=new ReplayManager(this,build,()=>git("rev-parse","HEAD"),catalog,provider,transport,()=>!!this.active||!!this.learning.active||this.closing);
     this.exports=new Exports(root,this.research,provider.assertSafe);
     for (const row of this.db.all<{runId:string;reason:string|null;elapsedMs:number}>(
       "SELECT runId,reason,elapsedMs FROM runs WHERE status IN ('planned','running','pausing')")) {
@@ -74,11 +82,11 @@ export class Manager extends Reports {
     let reserved = 0, uncertain = 0, skipped = 0;
     const sourceId = input.operation === "start" ? undefined : input.sourceId;
     if (input.operation === "start") {
-      resolution = resolveExperiment(this.catalog(), input.experiment,this.provider.statuses);
+      resolution = bindGame(this.libraries,resolveExperiment(this.catalog(), input.experiment,this.provider.statuses));
     } else {
       const original = this.details(input.sourceId);
       this.provider.assertSafe(original.snapshot);
-      resolution = resolveExperiment(historical(original.snapshot),original.snapshot.experiment,this.provider.statuses,"snapshot");
+      resolution = bindGame(this.libraries,resolveExperiment(historical(original.snapshot),original.snapshot.experiment,this.provider.statuses,"snapshot"),original.snapshot);
       if (input.operation === "resume") {
         if (original.status !== "interrupted" && original.status !== "paused") throw new InvalidConfig("Only paused or interrupted runs can resume.");
         if (original.build !== build || JSON.stringify(resolution.snapshot) !== JSON.stringify(original.snapshot))
@@ -119,7 +127,7 @@ export class Manager extends Reports {
     const {token,acceptCharges} = confirm.parse(body);
     const previous = this.db.one<{runId:string;operation:string;sourceId:string|null}>("SELECT * FROM submissions WHERE token=?",token);
     if (previous && previous.operation === operation && previous.sourceId === (sourceId ?? null)) return this.get(previous.runId);
-    if (this.active || this.replay.active || this.closing) throw new InvalidConfig("A run is active. Open Runs to check its progress.");
+    if (this.busy() || this.learning.active) throw new InvalidConfig("A run is active. Open Runs to check its progress.");
     const prep = this.prepared.get(token);
     if (!prep || prep.expires < Date.now()) throw new InvalidConfig("Confirmation expired. Review the experiment again.");
     const {resolution,summary} = this.resolve(prep.input);
@@ -135,6 +143,7 @@ export class Manager extends Reports {
     const id = operation === "resume" ? sourceId! : randomUUID();
     const time = now();
     this.db.transaction(() => {
+      persist(this.libraries,[snapshot.groupA,snapshot.groupB]);
       if (operation !== "resume") {
         const models = connection ? [...new Set([snapshot.groupA.model.model, ...(snapshot.groupB ? [snapshot.groupB.model.model] : [])])] : ["Offline Mock"];
         const dirty = git("status","--porcelain","--untracked-files=normal");
@@ -182,7 +191,7 @@ export class Manager extends Reports {
       const pausing = () => active.pausing;
       await sink.prepare(resolution,signal,pausing);
       if (!signal.aborted && !pausing())
-        await executeExperiment(resolution,sink,{signal,pausing,stop:reason=>this.stop(active,reason)},connection);
+        await executeExperiment(resolution,sink,{signal,pausing,stop:reason=>this.stop(active,reason)},connection,[resolution.snapshot.groupA,resolution.snapshot.groupB].map(g=>g?bind(this.libraries,g,[]):undefined));
       const run = this.get(id);
       if (active.pausing && !signal.aborted && run.completed+run.failed < run.gameCount) {
         settle(this.db,id,"paused",null,elapsed());
@@ -231,10 +240,10 @@ export class Manager extends Reports {
     }
     return this.get(id);
   }
-  async idle() { await this.active?.done; await this.replay.active?.done; await this.research.idle(); }
+  async idle() { await this.learning.active?.done; await this.active?.done; await this.replay.active?.done; await this.research.idle(); }
   async close() {
     if (this.closing) return;
-    this.closing = true; this.replay.close();
+    this.closing = true; this.learning.active?.control.abort("interrupted"); this.replay.close();
     if (this.active) this.stop(this.active,"interrupted");
     await this.idle();
     await this.exports.idle();

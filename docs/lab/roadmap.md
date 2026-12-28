@@ -1,6 +1,6 @@
 # AI Avalon Lab 研究路线
 
-[Game Library 与 Decision Inspector](game-library.md) 已提供终局索引、独立归档、决策快照、场景和学习来源读取接口。[Decision Replay](decision-replay.md) 支持八类独立决策测试。后续单独规划手动经验学习，当前不生成经验或跨局写入。
+[Game Library 与 Decision Inspector](game-library.md) 已提供终局索引、独立归档、决策快照、场景和学习来源读取接口。[Decision Replay](decision-replay.md) 支持八类独立决策测试。[经验库与学习任务](experience.md)支持显式生成和冻结对照，游戏完成时不会自动学习。
 
 目标是用同一套产品核心开展可配置、可复现、可量化的多智能体实验。正式产品发布独立进行。本文维护研究计划，实际交付和验收见[进度](./progress.md)。
 

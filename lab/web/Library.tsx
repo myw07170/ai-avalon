@@ -1,3 +1,4 @@
+import {ExperienceEditor,Rates} from "./ExperienceSetup";
 import {PromptEditor} from "./PromptEditor";
 import { t, label, language, l } from "./i18n";
 import { useEffect, useRef, useState } from "react";
@@ -115,7 +116,7 @@ function HarnessEditor({ h, change }: { h: Harness; change: (h: Harness) => void
           onChange={(maxMemoryChars) => setMemory({ maxMemoryChars })}
         />
       </div>
-      <small>{t("Cross-game experience use and learning are disabled.")}</small>
+      <ExperienceEditor h={h} change={change}/>
       <PromptEditor h={h} change={change}/>
     </>
   );
@@ -137,6 +138,7 @@ function Editor({ item, data, change }: { item: Preset; data: Data; change: (p: 
         >
           <option value="qwen-plan">Qwen Plan</option>
         </Select>
+        <Rates model={item} patch={patch}/>
         <Text label={t("Provider model ID")} value={item.model} onChange={(model) => patch({ model })} />
         <Num
           label={t("Temperature")}

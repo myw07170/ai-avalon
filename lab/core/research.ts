@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { metrics, proportionSchema } from "./evaluation";
 import type { MetricId } from "./evaluation";
-import { schemas, providerSchema } from "./presets";
+import { schemas, providerSchema, frozenSchema } from "./presets";
 import { callSchema, runStatusSchema, statusSchema } from "./records";
 import { memoryTraceSchema } from "@/lib/ai/harness/memory";
 
@@ -113,7 +113,7 @@ const reason = s
   .regex(/^[a-z_0-9]{1,64}$/)
   .nullish()
   .catch(null);
-const resolved = z.strictObject({ harness: schemas.harnesses, model: schemas.models, provider: providerSchema });
+const resolved = z.strictObject({ frozen:frozenSchema.optional(), harness: schemas.harnesses, model: schemas.models, provider: providerSchema });
 const mission = z.object({ teamSize: n, failsRequired: n });
 export const runSchema = z.object({
   runId: s,
@@ -170,6 +170,7 @@ const history = z.object({
   budgetTruncated: b,
 });
 const experience = z.object({
+  pool:n.optional(), declared:n.optional(),tokens:n.optional(),systemTokens:n.optional(),
   use: b,
   learn: b,
   eligible: n.nullable(),

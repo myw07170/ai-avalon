@@ -7,7 +7,7 @@
     "dev": "pnpm run build:server && node .cache/api/start.mjs",
     "build:server": "vite build --config vite.server.config.ts && vite build --config vite.server.config.ts --mode offline",
     "test:stress": "pnpm run build && node tests/stress.mjs",
-    "test:browser": "pnpm run build && node tests/recovery.mjs && node tests/browser.mjs && node tests/flows.mjs && node tests/library.mjs",
+    "test:browser": "pnpm run build && node tests/recovery.mjs && node tests/browser.mjs && node tests/flows.mjs && node tests/library.mjs && node tests/experience.mjs",
     "build": "pnpm run build:server && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

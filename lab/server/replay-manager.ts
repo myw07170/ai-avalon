@@ -1,3 +1,4 @@
+import {bind,persist,replayTest} from "./frozen";
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { isDeepStrictEqual as same } from "node:util";
@@ -300,6 +301,8 @@ export class ReplayManager {
       selected.length,
       "No compatible samples. Check filters and private state / 无兼容样本，请检查筛选与私人状态",
     );
+    const testing=groups.some(g=>g.harness.experience.use)?[...new Set(selected.map(s=>s.archiveId))].map(k=>replayTest(cache(k).source.archive)):[];
+    const pools=groups.map(g=>bind(this.m.libraries,g,testing,e.independentTest));
     const snapshot: ReplayRunSnapshotV1 = resume
       ? old!.snapshot
       : {
@@ -358,7 +361,7 @@ export class ReplayManager {
         const summary = estimateGroups.get(stratum) ?? { n: 0, observed: 0, tokens: 0 };
         estimateGroups.set(stratum, summary);
         const tokens =
-          summary.observed < 12 ? estimateContext(c, g, belief ? evidence(src, s) : undefined) : undefined;
+          summary.observed < 12 ? estimateContext(c, g, belief ? evidence(src, s) : undefined,pools[arm],s.key) : undefined;
         let built = false;
         for (let i = 0; i < counters(s, e); i++) {
           if (done.has([s.key, arm, i].join())) continue;
@@ -437,6 +440,7 @@ export class ReplayManager {
     const resume = "operation" in p.input && p.input.operation === "resume";
     const id = resume && "sourceId" in p.input ? p.input.sourceId : randomUUID();
     this.db.transaction(() => {
+      persist(this.m.libraries,s.groups);
       if (!resume) {
         this.db.write(
           "INSERT INTO replay_runs(id,dataset,status,created,snapshot) VALUES(?,?,'running',?,?)",
@@ -534,6 +538,7 @@ export class ReplayManager {
         );
       },
     };
+    const pools=s.groups.map(g=>bind(this.m.libraries,g,[]));
     const jobs = selected.flatMap((x) => s.groups.map((group, arm) => ({ x, arm, group }))).values();
     async function idle() {
       await yieldTurn();
@@ -557,7 +562,8 @@ export class ReplayManager {
           const seed = (phase: string, n: number) =>
             parseInt(digest([cfg.filter.seed, key, phase, n]).slice(0, 8), 16);
           const env: Execution = {
-            group,
+            group,pool:pools[arm],key,
+            observe:(step,u)=>db.write("INSERT OR REPLACE INTO experience_uses VALUES(?,?,?,?)",step,id,u.snapshot,json(u)),
             queue,
             signal,
             connection,
@@ -701,7 +707,11 @@ export class ReplayManager {
       .all<
         Omit<Step, "profile"> & { profile: string }
       >("SELECT id,key,arm,rep,phase,elapsed,status,profile FROM replay_steps WHERE run=? ORDER BY rowid", id)
-      .map((r) => ({ ...r, profile: JSON.parse(r.profile), calls: calls.get(r.id) ?? [] }));
+      .map((r) => {
+        const data=this.db.one<{data:string}>("SELECT data FROM experience_uses WHERE id=?",r.id)?.data;
+        const u=data?JSON.parse(data):undefined;
+        return { ...r, profile: JSON.parse(r.profile), calls: calls.get(r.id) ?? [],...(u&&{experience:{eligible:u.eligible.length,injected:u.injected.length,used:u.used.length,declared:u.declared,tokens:u.tokens,systemTokens:u.systemTokens}}) }
+      });
   }
   study(id: string): Study {
     const { snapshot, status } = this.row(id);
@@ -754,7 +764,7 @@ export class ReplayManager {
           .filter((t) => t.key === sample.key)
           .map((t) => {
             const own = steps.filter((s) => s.key === t.key && s.arm === t.arm && s.rep === t.rep);
-            return { ...t, scores: scores(t), steps: own, resource: resource(own) };
+            return { ...t, scores: scores(t), steps: own.map(x=>({...x,use:JSON.parse(this.db.one<{data:string}>("SELECT data FROM experience_uses WHERE id=?",x.id)?.data??"null")})), resource: resource(own) };
           });
         return { sample, linked, rows };
       }),

@@ -151,6 +151,7 @@ export function deleteRun(root: string, m: Manager, id: string, keep: boolean, c
       "DELETE FROM harness_observations WHERE decisionId IN (SELECT decisionId FROM decisions WHERE ownerRunId=?)",
       id,
     );
+    db.write("DELETE FROM experience_uses WHERE run=?",id);
     db.write("DELETE FROM llm_calls WHERE runId=?", id);
     db.write("DELETE FROM decisions WHERE ownerRunId=?", id);
     db.write("DELETE FROM game_events WHERE ownerRunId=?", id);

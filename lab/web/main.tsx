@@ -23,11 +23,15 @@ import { t, label, l, language, setLanguage } from "./i18n";
 import "./style.css";
 import "./workspace.css";
 
+import {Books} from "./Experience";
+import {Jobs} from "./LearningJobs";
 const pages = {
   dashboard: ["Dashboard", "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
   "experiment-setup": ["Experiment Setup", "M9 3h6M10 3v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8"],
   runs: ["Runs", "M4 6h16M4 12h16M4 18h16M1 6h.1M1 12h.1M1 18h.1"],
   "game-library":["Game Library","M3 4h18v4H3zM5 8v12h14V8M9 12h6"],
+  "experience-libraries":["Experience Libraries","M3 4h7v16H3zM13 5l5-1 3 15-5 1Z"],
+  "learning-jobs":["Learning Jobs","M3 6h18M3 12h10M3 18h8M14 16l3 3 5-7"],
   "replay-datasets":["Replay Datasets","M4 4h16v5H4zM4 12h16v8H4zM8 16h5"],
   "decision-replay":["Decision Replay","M4 11a8 8 0 1 1 2 7M4 4v7h6M11 9l5 3-5 3Z"],
   compare: ["Compare", "M4 4h5v16H4zM15 4h5v16h-5zM12 2v20"],
@@ -210,10 +214,10 @@ function App() {
         <nav>
           {Object.entries(pages).map(([key, [text, icon]], i) => (
             <div key={key}>
-              {i === 0 || i === 3 || i === 8 ? (
+              {i === 0 || i === 3 || i === 10 ? (
                 <small>
                   {
-                    [l("Workspace", "工作区"), "", "", l("Analysis", "研究分析"), "", "", "", "", l("Library", "配置库")][
+                    [l("Workspace", "工作区"), "", "", l("Analysis", "研究分析"), "", "", "", "", "", "", l("Library", "配置库")][
                       i
                     ]
                   }
@@ -296,6 +300,8 @@ function App() {
                 ) : (
                   <RunList />
                 ))}
+              {page==="experience-libraries"&&<Books key={id} id={id} data={data}/>}
+              {page==="learning-jobs"&&<Jobs key={id} id={id} data={data}/>}
               {page==="game-library"&&<GameLibrary id={id} notify={notify}/>}
               {(page==="replay-datasets"||page==="decision-replay")&&<Replay key={hash} data={data} page={page} id={id} tab={tab} notify={notify}/>}
               {page === "compare" && <Compare data={data} />}

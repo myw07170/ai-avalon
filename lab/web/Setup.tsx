@@ -304,6 +304,7 @@ function Differences({ report }: { report: Report }) {
   );
 }
 
+import {Templates,Frozen} from "./ExperienceSetup";
 export function Setup({
   initial,
   remember,
@@ -517,6 +518,10 @@ export function Setup({
           <Launch intent={{ operation: "start", experiment: draft }} disabled={busy || !ready} />
         </div>
       </div>
+      <Templates data={data} baseGroup={draft.groupA} strict={!!draft.independentTest} toggle={independentTest=>patch({independentTest})} apply={([groupA,groupB],expectedDifferences)=>{
+        setPaths(expectedDifferences.join(", "));patch({groupA,groupB,expectedDifferences,experimentMode:"harness_vs_harness",assignmentMode:"paired_faction_swap"})
+      }}/>
+      {report&&<Frozen groups={[report.snapshot.groupA,report.snapshot.groupB]}/>}
       <section className="panel grid setup">
         <div className="bar">
           <h2>{l("Basics", "基本信息")}</h2>

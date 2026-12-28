@@ -82,12 +82,13 @@ export function replayFiles(study: Study, detailed: boolean) {
           " · " +
           g.harness.name +
           " / " +
-          g.model.name +
+          g.model.name + (g.frozen?" · "+JSON.stringify({experience:g.frozen,retrieval:g.harness.retrieval,topK:g.harness.experience.limit,rates:g.model.rates}):"")+
           (i === snapshot.experiment.baseline ? " ★" : ""),
       ),
       zh
         ? "按样本汇总有效重复，再对来源游戏等权。局部结果不能推导整局胜率或最优策略。"
         : "Average valid repeats per sample, then weight games equally. Local results do not establish game win rates or optimal play.",
+      ...(result.experience?[zh?"## 冻结经验与引用":"## Frozen experience and references",...result.experience.map(row=>"- "+JSON.stringify(row))]:[]),
       zh ? "## 场景与有效覆盖" : "## Scenarios and coverage",
       ...result.rows.map(
         (x) =>
@@ -139,6 +140,7 @@ export function replayFiles(study: Study, detailed: boolean) {
       "Node.js 24 · node recalculate.mjs records.jsonl",
     ].join("\n\n");
   return {
+    ...(result.experience&&{"experience.csv":csv(result.experience,["arm","source"])}),
     "records.jsonl": lines.join("\n") + "\n",
     "evaluations.json": JSON.stringify(result),
     "report-en.md": report(false),

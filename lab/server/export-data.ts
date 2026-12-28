@@ -6,6 +6,7 @@ import { version } from "../core/research";
 import type { Comparison, ExportOptions } from "../core/comparison";
 
 const columns = {
+  experience:"runId arm source snapshot revision games unknown pool topK strategy overlap eligible injected perDecision declared used validity coverage tokens systemTokens cost currency",
   runs: "runId experimentId name status executionMode experimentMode seedStart seedCount planned completed valid paired gitCommit build evaluationVersion revision",
   metrics:
     "runId id version scope group field unit status value numerator denominator sampleSize coverageNumerator coverageDenominator method confidence95",
@@ -82,7 +83,7 @@ export async function exportData(
   try {
     if (csv)
       for (const [name, keys] of Object.entries(columns))
-        if (!limited || ["runs", "metrics", "pairs", "resources", "observations", "comparison","token_analysis","token_modules","token_comparison"].includes(name))
+        if ((name!=="experience"||comparison.studies.some(s=>s.result.experience))&&(!limited || ["experience","runs", "metrics", "pairs", "resources", "observations", "comparison","token_analysis","token_modules","token_comparison"].includes(name)))
           await (await create(name + ".csv")).write(keys.split(" ").join(",") + "\r\n");
     const stream = json ? await create("records.jsonl") : null;
     for (const { run, result } of comparison.studies) {
@@ -94,6 +95,7 @@ export async function exportData(
           ...result.quality,
           evaluationVersion: result.evaluationVersion,
         });
+        for(const row of result.experience??[])await emit("experience",{runId,...row});
         for (const m of result.metrics)
           if (m.status !== "disabled")
             await emit("metrics", {

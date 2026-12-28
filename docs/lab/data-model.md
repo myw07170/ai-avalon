@@ -1,4 +1,4 @@
-# 实验原始数据与查询契约 v5
+# 实验原始数据与查询契约 · SQLite v7
 
 [配置与解析](presets.md) · [评价口径](evaluation.md) · [运行指南](running-experiments.md)
 
@@ -6,7 +6,7 @@
 
 ## 版本与关联
 
-[数据库定义](../../lab/server/database.ts) 按 `PRAGMA user_version` 顺序执行 v1 至 v5 迁移。持有独占锁后，在同一个事务内建表、建索引、更新版本。失败回滚，遇到更高版本拒绝启动。升级前停服备份整个 `lab-data/`，保留 runs、exports 和预设。降级需还原备份。v2 补齐分页索引所需的 ownerRunId，v3 保留旧摘要、快照及原始数据，旧请求的 parseStatus 为空。v4 保留升级前 ready 评价及配对副本 evaluations_v3、evaluation_pairs_v3，活动评价缓存按原逻辑重算。v5 增加对局索引与可选的私人快照，既有 Run 的 schemaVersion 和冻结配置不改写。新 Run 记录版本为 5，冻结快照为 1，Preset 版本独立。评价结果与研究数据分别采用 schemaVersion 1，计算规则版本为 4b.2。
+[数据库定义](../../lab/server/database.ts) 按 `PRAGMA user_version` 顺序执行 v1 至 v7 迁移。持有独占锁后，在同一个事务内建表、建索引、更新版本。失败回滚，遇到更高版本拒绝启动。升级前停服备份整个 `lab-data/`，保留 runs、exports 和预设。降级需还原备份。v2 补齐分页索引所需的 ownerRunId，v3 保留旧摘要、快照及原始数据，旧请求的 parseStatus 为空。v4 保留升级前 ready 评价及配对副本 evaluations_v3、evaluation_pairs_v3，活动评价缓存按原逻辑重算。v5 增加对局索引与可选的私人快照，既有 Run 的 schemaVersion 和冻结配置不改写。新 Run 记录版本为 5，冻结快照为 1，Preset 版本独立。评价结果与研究数据分别采用 schemaVersion 1，计算规则版本为 4b.2。
 
 [记录类型](../../lab/core/records.ts) 和 [运行类型](../../lab/core/runs.ts) 是 Phase 4A 的读取入口。
 
@@ -75,7 +75,7 @@ for (const games of manager.batches(runId, "games", { limit: 100 })) {
 - 每个非自动决策在 onHistoryTrace 分配 ID，客户端及所有重试共用。onDecisionPrepared 填写 preparedAt、合法性、fallback、rescued 和延迟。onDecision 取裁剪后动作，随后成功的 onState 才写 committedAction 和 commitIndex。未提交决策不计入成功动作，重试次数取实际请求序号大于 0 的行数。
 - History 保存策略、窗口、原始发言数、原文／压缩／丢弃数量、原始及注入字符数、compressionRatio 和 budgetTruncated。字符按 Unicode 码点统计，压缩率可为负。Mock 表示按相同视图渲染的长度。
 - Memory 保存策略、窗口、可用及注入条数、字符数、截断、更新状态和校验失败。Reflection 保存 first、afterMission、afterVote、missions、proposals、changedPlayers、predictionMade、predictionStatus、feedback。未触发回调或可选字段不存在时无观测，不能按否定或零处理。
-- Experience 的 use、learn 均关闭。仅在存在观察回调时记录 eligible、injected、used 的数量、invalid 和 chars。自动动作没有 History、Memory 或模型请求。
+- Experience 默认关闭，learn 固定关闭。使用冻结经验时记录符合条件、注入、声明、有效引用、格式长度与 Token 估算。自动动作没有 History、Memory 或模型请求。
 - 旧记录缺失的字段返回 null 或可选字段缺省。v1 仍可读取 games.missionResults 和已保存的候选，无法补出尝试结果、细粒度观测或时间段。正常无任务的终局有空数组，与未知不同。
 - Remote 发送前同事务保存决策、History、调用行及预算。按批次刷盘，并发准备完成时额外记录。Mock 每 16 批及结束时刷盘。强制终止可能丢失上次刷盘后的过程观测。恢复通过同一开局新建尝试，保留之前所有已写入数据。崩溃段 endedAt 未知，累计时间截至最后持久化点。
 - 禁止保存认证头、密钥、隐藏推理、模型原始响应或供应商错误正文。basic 不保存完整 Prompt 或私人记忆。仅显式开启 detailed 时按白名单记录脱敏的应用层内容，见[读取契约与权限](game-library.md)。公开动作按引擎实际提交内容记录，命中凭据检查时脱敏。不要把原始库交给 Agent。
@@ -99,6 +99,23 @@ v4 的 harness_observations.profile 保存分词器、版本、模块与完整�
 沿用现有解锁关系，无需新索引迁移。上文的原始类型供服务端使用。浏览器读取单局、尝试、事件、决策、请求和观测时经过字段白名单。决策标识以关系列为准，兼容旧版非 UUID 尝试。没有采集到的历史数据保持未知。
 
 自对弈需要一局终结，对抗需要相同 Run 和种子的两局均终结。完成、失败、取消算终结。只对已完成局开放座位真值，失败和中断尝试不开放私有投票动作。未开放时身份列表为空，决策的玩家、类型及关联模型等字段可能为空。未结算投票始终隐藏。当前运行或可恢复运行覆盖的同人数未完成种子，在配置预览中也隐藏座位。已看到的启动前预览、已下载文件和直接读库不受浏览器限制。
+
+## SQLite v7 · 经验与手动学习
+
+数据库文件仍为 `lab-data/runs/lab.sqlite`。v7 只追加本地表和索引。Full Game 记录版本仍为 5，旧预设无需写回。未配置检索的组没有 frozen 字段。独立的 Replay 组复用同一结构，保留原 experienceSnapshot 空字段。
+
+| 表 | 所有权和约束 |
+|---|---|
+| experience_libraries、experience_history | 库 ID 隔离可编辑内容。每次写入以库与 revision 校验旧内容，在同一事务保存新版本、操作原因和时间。历史全量内容可用于对照条目变更 |
+| experience_snapshots | 快照 ID、库 ID、名称、创建时间、哈希和压缩内容。与当前库及来源 Run 无级联关系 |
+| learning_jobs、learning_sources | 任务 ID、指纹、目标、状态、冻结模型与参考库、配置和来源清单。任务与 archive 的组合唯一 |
+| learning_steps、learning_calls | 任务内按 seq 编排。每次发送独立登记占用、状态、用量和时长。缺少用量时预算保留预留值 |
+| learning_candidates、learning_submissions | 候选 ID 标识审核状态。一次性确认 token 对应唯一任务，网络重试复用相同 ID |
+| experience_uses | 按决策或回放步骤保存检索和引用 ID，关联 Run 和不可变快照。删除 Run 时清理相应观测 |
+
+压缩内容包含共享 snapshot、Lab 来源 sources 和来源不完整标志 unknown。来源记录包含 archive、run、game、seed、开局哈希、任务、模型、学习模式和条目 ID。部分接受的记录先参与泄漏检测，整步审核完再计入训练局数。来源已确认但未新增条目的局仍计入训练规模。贡献局数要求当前仍有对应条目。
+
+实验组 frozen 保存来源 ID、版本、SHA-256、训练规模、条目总数、候选池数量与有序 ID 哈希、来源任务成本及重叠结果。运行加载时核对内容和抽样结果。统计记录仅保存数值，获得权限后才能从 Inspector 查看条目 ID。详见[经验操作指南](experience.md)。
 
 ## SQLite v6 · Replay
 

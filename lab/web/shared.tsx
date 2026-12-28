@@ -9,6 +9,7 @@ import type { Preview } from "../core/plan";
 export type Data = Library & {
   metricDefinitions: typeof import("../core/research").registry;
   providers: ProviderStatus[];
+  experience:{scopes:string[];actions:string[];tags:string[]};
   roleOptions: {
     playerCount: number;
     standard: Presets["scenarios"]["roles"];

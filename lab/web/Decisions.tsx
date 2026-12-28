@@ -152,8 +152,9 @@ function Panel({
   tab,
   Usage,
   x,
-  traceStatus,
+  traceStatus,use,
 }: {
+  use?:unknown;
   traceStatus?: string;
   d: Decision;
   trace: DecisionSnapshotV1 | null;
@@ -333,7 +334,7 @@ function Panel({
             unavailable
           )}
           <h3>{l("Experience", "经验")}</h3>
-          {d.experience ? <Json value={trace?.experience ?? d.experience} /> : unavailable}
+          {d.experience ? <Json value={use??trace?.experience ?? d.experience} /> : unavailable}
         </>
       );
     case 5:
@@ -414,7 +415,7 @@ export function Decisions({ x, path, Usage }: { x: Inspection; path: string; Usa
   const { value, status } = useApi<{
     decision: Decision;
     trace: DecisionSnapshotV1 | null;
-    traceStatus?: string;
+    traceStatus?: string;use?:unknown;
   }>(request ? path + "?" + request : undefined);
   const same = (dir: number) => {
     for (let i = index + dir; list[i]; i += dir) if (list[i]?.playerId === current?.playerId) return list[i];
@@ -553,7 +554,7 @@ export function Decisions({ x, path, Usage }: { x: Inspection; path: string; Usa
               <Panel
                 key={current.decisionId}
                 d={value.decision}
-                traceStatus={value.traceStatus}
+                use={value.use} traceStatus={value.traceStatus}
                 x={x}
                 trace={value.trace}
                 tab={tab}

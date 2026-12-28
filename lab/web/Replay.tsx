@@ -662,6 +662,7 @@ function Library({ list, id, reload }: { list: Dataset[]; id?: string; reload: (
   );
 }
 
+import {Templates,Frozen} from "./ExperienceSetup";
 function Confirm({ v }: { v: Preview }) {
   const [accepted, set] = useState(false),
     [busy, lock] = useState(false);
@@ -669,7 +670,7 @@ function Confirm({ v }: { v: Preview }) {
     remote = s.experiment.executionMode === "remote";
   return (
     <section className="panel rpConfirm">
-      <h2>{l("Review and launch", "检查并启动")}</h2>
+      <h2>{l("Review and launch", "检查并启动")}</h2><Frozen groups={s.groups}/>
       <div className="counts">
         {[a.samples, s.groups.length, a.tests, remote ? a.maxCalls : 0].map((n, i) => (
           <div key={i}>
@@ -804,6 +805,7 @@ function Setup({
               </div>
             </div>
             <div className="rpGrid">
+              <div className="wide"><Templates data={data} baseGroup={e.groups[0]!} strict={!!e.independentTest} toggle={independentTest=>update({independentTest})} apply={groups=>update({groups:groups.map(g=>({...g,modelPresetId:g.modelPresetId!})),baseline:0})}/></div>
               <Field label={l("Replay preset", "回放预设")}>
                 <select
                   value={preset}
@@ -1086,6 +1088,7 @@ function Inspector({ id, dataset }: { id: string; dataset: string }) {
     </>
   );
 }
+import {Curve,replayPoints} from "./ExperienceResults";
 function Results({ id, final }: { id: string; final: boolean }) {
   const [tab, select] = useState(0),
     [detail, toggle] = useState(false);
@@ -1114,6 +1117,8 @@ function Results({ id, final }: { id: string; final: boolean }) {
           </span>
         ))}
       </div>
+      <Frozen groups={s.groups}/>
+      {!tab&&<Curve rows={replayPoints(a)}/>}
       <p>
         {l(
           "Local decisions only. These metrics cannot establish game win rates or optimal team strategy.",

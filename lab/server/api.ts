@@ -1,3 +1,5 @@
+import {categories as scopes,actions,tags} from "@/lib/ai/harness/experience";
+import {bindGame} from "./frozen";
 import { createReadStream } from "node:fs";
 import example from "../config/replay-example.jsonl?raw";
 import { filters } from "../core/replay";
@@ -43,14 +45,14 @@ const roleOptions = Array.from({ length: MAX_PLAYABLE_PLAYERS - MIN_PLAYERS + 1 
   };
 });
 
-async function json(req: IncomingMessage) {
+async function json(req: IncomingMessage,limit=maxBytes) {
   if (req.headers["content-type"]?.split(";")[0] !== "application/json")
     throw new InvalidConfig("Expected JSON.");
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > maxBytes) throw new InvalidConfig("Request is too large.");
+    if (size > limit) throw new InvalidConfig("Request is too large.");
     chunks.push(chunk);
   }
   try {
@@ -97,7 +99,7 @@ export function createApi({ root, envFile, port }: ApiOptions) {
   const library = () => ({
     ...store.read(),
     providers: statuses,
-    roleOptions,
+    roleOptions,experience:{scopes,actions,tags},
     metrics,
     metricDefinitions: registry,
   });
@@ -124,6 +126,28 @@ export function createApi({ root, envFile, port }: ApiOptions) {
       const path = req.url;
       const [route, search] = path?.split("?", 2) ?? [];
       const params = Object.fromEntries(new URLSearchParams(search));
+      const exp=/^\/(experience-libraries|learning-jobs)(?:\/([a-f0-9-]{36}|prepare|estimate))?(?:\/(pause|cancel|candidates|export|history))?$/.exec(route??"");
+      if(exp){
+        const {libraries:l,learning:j}=runs(),[,area,id,op]=exp;
+        const body=method==="POST"?await json(req,16*1024*1024):undefined;
+        if(body!==undefined)assertSafe(body);
+        if(area==="experience-libraries"){
+          if(method==="GET"&&id&&op==="export")return send(200,l.export(id,params.product==="1"));
+          if(method==="GET"&&id&&op==="history")return send(200,l.history(id,Number(params.revision)));
+          if(method==="GET"&&!op)return send(200,id?l.detail(id):l.list());
+          if(method==="POST"&&!id)return send(200,{id:l.change(body)});
+        }else{
+          if(method==="GET"&&!op)return send(200,id?j.detail(id):j.list(params.archive));
+          if(method==="POST"){
+            if(id==="estimate")return send(200,j.estimate(body));
+            if(id==="prepare")return send(200,j.prepare(body));
+            if(!id)return send(200,j.launch(body));
+            if(op==="pause"||op==="cancel")return send(200,j.control(id,op));
+            if(op==="candidates")return send(200,j.review(id,body));
+          }
+        }
+        return send(404,{error:"Unknown endpoint"});
+      }
       if (route?.startsWith("/replay-")) {
         const m = runs(),
           r = m.replay,
@@ -408,7 +432,8 @@ export function createApi({ root, envFile, port }: ApiOptions) {
           typeof input === "object" && input && "id" in input && input.id === ""
             ? { ...input, id: "draft" }
             : input;
-        const resolution = resolveExperiment(store.read().catalog, draft, statuses);
+        const initial = resolveExperiment(store.read().catalog, draft, statuses);
+        const resolution = initial.snapshot.groupA.harness.experience.use||initial.snapshot.groupB?.harness.experience.use?bindGame(runs().libraries,initial):initial;
         const preview =
           path === "/preview" && !resolution.errors.length ? safePreview(runs(), resolution) : null;
         return send(200, { ...resolution, preview });

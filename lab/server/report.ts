@@ -213,6 +213,7 @@ export function report(comparison: Comparison, language: "en" | "zh", html: bool
       history: g.harness.context.history,
       memory: g.harness.memory,
       experience: g.harness.experience,
+      retrieval:g.harness.retrieval??null, frozen:g.frozen??null, rates:g.model.rates??null,
       prompt: g.harness.prompt??{expression:"standard",contextStrategy:"standard"},
     });
     const a = settings(groupA),
@@ -382,6 +383,10 @@ export function report(comparison: Comparison, language: "en" | "zh", html: bool
         ...[o.coverage.history, o.coverage.memory, o.coverage.reflection, o.coverage.experience].map(coverage),
       ]),
     );
+    if(result.experience){
+      heading(l("冻结经验与引用","Frozen experience and references"),3);
+      table(Object.keys(result.experience[0]!),result.experience.map(x=>Object.values(x)))
+    }
     const columns = result.observations.map((o) => o.group ?? overall);
     p(
       l(

@@ -2,7 +2,7 @@ import { checkConfig, createConfig } from "@/lib/game";
 import { resolveHarnessConfig } from "@/lib/ai/harness/config";
 import { providers } from "../config/builtins";
 import {resolvePrompt} from "./policy";
-import { immutable, schemas, type Catalog, type Group, type Harness, type Model, type ProviderStatus } from "./presets";
+import { immutable, schemas, type Catalog, type Group, type Harness, type Model, type FrozenExperience, type Provider, type ProviderStatus } from "./presets";
 
 export type Difference = {
   path: string; a: unknown; b: unknown; kind: "expected" | "unexpected" | "display";
@@ -14,7 +14,8 @@ function requireRef<T extends { id: string }>(list: readonly T[], id: string | n
   if (!found) throw new InvalidConfig(path + (id ? ": referenced preset is missing." : ": select a preset."));
   return found;
 }
-export function resolveGroup(catalog: Catalog, group: Group, path: string) {
+export type ResolvedGroup = { harness: Harness; model: Model; provider: Provider; frozen?: FrozenExperience };
+export function resolveGroup(catalog: Catalog, group: Group, path: string): ResolvedGroup {
   const h = schemas.harnesses.parse(requireRef(catalog.harnesses, group.harnessPresetId, path + ".harnessPresetId"));
   const model = schemas.models.parse(requireRef(catalog.models, group.modelPresetId, path + ".modelPresetId"));
   const provider = requireRef(providers, model.providerProfileId, path + ".providerProfileId");
@@ -23,7 +24,6 @@ export function resolveGroup(catalog: Catalog, group: Group, path: string) {
     memory: { ...resolved.memory, reflection: resolved.memory.reflection ?? "none" } };
   return { harness: h.prompt ? schemas.harnesses.parse(harness) : harness, model, provider: { ...provider } };
 }
-export type ResolvedGroup = ReturnType<typeof resolveGroup>;
 export function settings(h: Harness) {
   return { context: h.context, memory: h.memory, experience: h.experience };
 }
@@ -44,6 +44,7 @@ export function compare(a: ResolvedGroup, b: ResolvedGroup, expected: string[]) 
       diff.push({ path, a: left, b: right, kind: display ? "display" : expected.includes(path) ? "expected" : "unexpected" });
     }
   }
+  visit(a.harness.experience.use?a.harness.retrieval:null,b.harness.experience.use?b.harness.retrieval:null,"retrieval");
   visit(settings(a.harness), settings(b.harness), "");
   visit(resolvePrompt(a.harness.prompt),resolvePrompt(b.harness.prompt),"prompt");
   visit(parameters(a.model), parameters(b.model), "model");

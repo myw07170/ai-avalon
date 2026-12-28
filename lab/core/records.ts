@@ -80,11 +80,11 @@ export interface HarnessObservation {
   history: Omit<HistoryTrace,"playerId"|"decisionKind"> | null;
   memory: MemoryTrace | null;
   experience: {
-    use: boolean; learn: boolean; eligible: number | null; injected: number | null;
+    pool?:number;declared?:number;tokens?:number;systemTokens?:number;use: boolean; learn: boolean; eligible: number | null; injected: number | null;
     used: number | null; invalid: boolean | null; chars: number | null;
   } | null;
 }
-export type TrackedDecision = LabDecision & { observation: HarnessObservation; trace?: import('./snapshot').DecisionSnapshotV1 };
+export type TrackedDecision = LabDecision & { use?:import("../runner/experience").Use; observation: HarnessObservation; trace?: import('./snapshot').DecisionSnapshotV1 };
 export type DecisionRef = Pick<LabDecision,"gameId"|"gameAttemptId"|"decisionId"|"playerId"|"kind"|"commitIndex">;
 export type ObservationRecord = DecisionRef & HarnessObservation;
 export type CallRecord = LlmCall & DecisionRef & {runId:string; budgetReserved:boolean};

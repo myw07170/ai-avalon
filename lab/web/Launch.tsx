@@ -5,6 +5,7 @@ import type { Experiment } from "../core/presets";
 import type { Confirmation, RunInfo } from "../core/runs";
 import { api, Check, errorText, modeNames, thinkingSummary } from "./shared";
 
+import {Frozen} from "./ExperienceSetup";
 function Offline() {
   return (
     <p className="offline">
@@ -90,6 +91,7 @@ export function Launch({
             <p>
               {label(modeNames[s.experiment.experimentMode])} · {remote ? "Remote" : "Mock"}
             </p>
+            <Frozen groups={[s.groupA,s.groupB]}/>
             <dl className="facts">
               <dt>{t("Group A")}</dt>
               <dd>

@@ -343,6 +343,8 @@ function Telemetry({
     </>
   );
 }
+import {Curve,points} from "./ExperienceResults";
+import {Frozen} from "./ExperienceSetup";
 export function Results({ data, run, result: r }: { data: Data; run: Run; result: EvaluationResult }) {
   const q = r.quality,
     s = run.snapshot,
@@ -401,6 +403,7 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
         {view === 0 && (
           <>
             <Effect result={r} />
+            <Frozen groups={[s.groupA,s.groupB]}/><Curve rows={points(r)}/>
             <div className="totals">
               {[
                 [t("planned"), q.planned],
@@ -567,8 +570,8 @@ export function Results({ data, run, result: r }: { data: Data; run: Run; result
           <>
             <p>
               {l(
-                "Observed numeric means, boolean fractions and category counts. Experience use and learning are disabled.",
-                "数值显示观测均值，布尔值显示为真比例，分类显示次数。跨局经验使用和学习已关闭。",
+                "Observed numeric means, boolean fractions and category counts.",
+                "数值显示观测均值，布尔值显示为真比例，分类显示次数。",
               )}
             </p>
             <Table
@@ -838,6 +841,7 @@ export function Compare({ data }: { data: Data }) {
                     )}
                   </p>
                 )}
+                <Curve rows={c.studies.flatMap(x=>points(x.result,x.run.runId))}/>
                 {c.studies.map(({ run: r, result }) => {
                   const warnings = c.comparisons.find((x) => x.runId === r.runId)?.warnings ?? [];
                   return (

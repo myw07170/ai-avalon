@@ -32,7 +32,7 @@ export class LibraryService {
     return {
       total: page.total,
       filters: facets(this.m.db),
-      items: page.items.map((g) => ({ ...g, locked: !access(this.m, g) })),
+      items: page.items.map((g) => ({ ...g, locked: !access(this.m, g), learning:this.m.learning.list(g.archiveId) })),
     };
   }
   select(raw: unknown) {

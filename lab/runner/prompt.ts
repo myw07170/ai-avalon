@@ -20,6 +20,7 @@ export function preparePrompt(
   req: Request,
   input?: LabPromptConfig,
   task?: { decision: string; output: string; pairedEvidence?: string },
+  required=0,
 ) {
   const config = resolvePrompt(input),
     compact = config.expression === "compact";
@@ -39,6 +40,7 @@ export function preparePrompt(
       }
   }
   const limit = policy ? { ...policy.history, lines: view.speeches.length } : undefined;
+  let hints=req.experience;
   let memory = req.memory;
   const factCount = view.proposalHistory.length + view.missionHistory.length;
   let facts = factCount;
@@ -77,6 +79,7 @@ export function preparePrompt(
     const parts = buildPromptParts(
       {
         ...req,
+        experience:hints,
         memory: personal,
         harness: {
           ...req.harness,
@@ -138,6 +141,7 @@ export function preparePrompt(
     if (current.history.verbatim.length < view.speeches.length && !omitted.has("speeches"))
       cuts.speeches = "window";
     function trim(k: OptionalModule, mode: string, ratio: number) {
+      if(k==="experience"&&hints&&hints.length>1){hints=hints.slice(0,-1);return}
       if (mode !== "drop_module") {
         if (k === "facts" && facts > 1) {
           facts = Math.max(1, Math.floor(facts * ratio));
@@ -184,7 +188,7 @@ export function preparePrompt(
             reason === "module"
               ? cost - rule.maxTokens
               : current.estimatedInput + (task?.pairedEvidence !== undefined ? 160 : 0) - policy.targetTokens;
-          if (excess <= 0) break;
+          if (excess <= 0 || (k==="experience"&&required&&(hints?.length??0)<=required)) break;
           cuts[k] = reason;
           trim(k, rule.overflow, Math.max(0, 1 - excess / cost));
           current = render();

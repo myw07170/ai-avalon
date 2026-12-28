@@ -1,4 +1,8 @@
 const zh = {
+  queued:"等待中", partial_failed:"部分失败",accepted:"已接受",rejected:"已拒绝",skipped:"已跳过",blocked:"等待前置步骤",
+  GENERAL:"通用",AUTO:"自动",REQUIRED:"必带",DISABLED:"已停用",AI:"模型",USER:"手写",role_aware:"角色优先",situational:"情境匹配",random:"随机",
+  FIRST:"首轮",LATE:"后期",MATCH_POINT:"赛点",BEHIND:"落后",REJECTED:"曾否决",LAST_CHANCE:"最后机会",LAST_FAILED:"上轮失败",LAST_PASSED:"上轮成功",DOUBLE_FAIL:"双败任务",ON_TEAM:"在队内",OFF_TEAM:"在队外",
+  "Experience Libraries":"经验库", "Learning Jobs":"学习任务", "Generate Experience":"生成经验",
   "Decision Replay":"决策回放", "Replay Datasets":"回放数据集",
   basic: "基础",
   detailed: "详细",

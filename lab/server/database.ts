@@ -115,7 +115,24 @@ ALTER TABLE llm_calls ADD COLUMN reasoningTokens INTEGER;
 ALTER TABLE llm_calls ADD COLUMN estimatedInput INTEGER;
 ALTER TABLE llm_calls ADD COLUMN retryTokens INTEGER;
 PRAGMA user_version=4;`;
-const migrations = [schemaV1,schemaV2,schemaV3,schemaV4,`
+export const schemaV7 = `
+CREATE TABLE experience_libraries(id TEXT PRIMARY KEY, name TEXT, description TEXT, updated TEXT, data BLOB);
+CREATE TABLE experience_history(library TEXT, revision INTEGER, time TEXT, reason TEXT, data BLOB, PRIMARY KEY(library,revision));
+CREATE TABLE experience_snapshots(id TEXT PRIMARY KEY,library TEXT, name TEXT, created TEXT, hash TEXT, data BLOB);
+CREATE INDEX experience_origin ON experience_snapshots(library,hash);
+CREATE TABLE learning_jobs(id TEXT PRIMARY KEY, fingerprint TEXT, created TEXT, status TEXT, target TEXT, config BLOB);
+CREATE TABLE learning_sources(job TEXT REFERENCES learning_jobs, archive TEXT, PRIMARY KEY(job,archive));
+CREATE INDEX learning_by_archive ON learning_sources(archive);
+CREATE TABLE learning_steps(job TEXT REFERENCES learning_jobs, seq INTEGER, status TEXT, error TEXT, result TEXT, PRIMARY KEY(job,seq));
+CREATE TABLE learning_calls(id TEXT PRIMARY KEY,job TEXT,seq INTEGER,time TEXT,status TEXT,inputReserve INTEGER,outputReserve INTEGER,input INTEGER,output INTEGER,elapsed INTEGER);
+CREATE INDEX learning_by_job ON learning_calls(job,seq);
+CREATE TABLE learning_candidates(id TEXT PRIMARY KEY,job TEXT,seq INTEGER,status TEXT,data TEXT,reason TEXT);
+CREATE INDEX candidates_by_job ON learning_candidates(job,seq);
+CREATE TABLE learning_submissions(token TEXT PRIMARY KEY,job TEXT);
+CREATE TABLE experience_uses(id TEXT PRIMARY KEY,run TEXT, snapshot TEXT, data TEXT);
+CREATE INDEX experience_by_run ON experience_uses(run);
+`;
+export const migrations = [schemaV1,schemaV2,schemaV3,schemaV4,`
 CREATE TABLE game_library (
  archiveId TEXT PRIMARY KEY,runId TEXT NOT NULL,gameId TEXT NOT NULL,gameAttemptId TEXT,seed INTEGER,
  experimentId TEXT,name TEXT,mode TEXT,execution TEXT,level TEXT,finishedAt TEXT,playerCount INTEGER,
@@ -157,7 +174,7 @@ CREATE INDEX replay_step_run ON replay_steps(run);
 CREATE TABLE replay_calls(id TEXT PRIMARY KEY,step TEXT REFERENCES replay_steps,data TEXT);
 CREATE INDEX replay_step_call ON replay_calls(step);
 CREATE TABLE replay_events(run TEXT REFERENCES replay_runs,time TEXT,message TEXT);
-`];
+`,schemaV7];
 
 export const now = () => new Date().toISOString();
 

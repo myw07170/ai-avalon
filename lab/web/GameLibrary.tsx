@@ -1,3 +1,4 @@
+import {generate,LearningLinks} from "./Experience";
 import { useState } from "react";
 import type { LibraryPage, Selection } from "../server/library";
 import type { libraryInspection } from "../server/archives";
@@ -41,6 +42,8 @@ function Archive({ id }: { id: string }) {
   return (
     <>
       <div className="heading">
+        <button className="primary" onClick={()=>generate({ids:[id]})}>{t("Generate Experience")}</button>
+        <LearningLinks archive={id}/>
         <button onClick={() => createDataset({ selection: { ids: [id] } })}>
           {l("Create Replay Dataset", "创建回放数据集")}
         </button>
@@ -357,6 +360,7 @@ function Collection({ notify }: { notify: (s: string) => void }) {
               <strong>
                 {l("Selected", "已选择")} · {count}
               </strong>
+              <button onClick={()=>generate(selection)}>{t("Generate Experience")}</button>
               <button className="primary" onClick={() => createDataset({ selection })}>
                 {l("Create Replay Dataset", "创建回放数据集")}
               </button>
@@ -431,6 +435,7 @@ function Collection({ notify }: { notify: (s: string) => void }) {
                   {label(g.level)} {g.archived ? l(" · Archived", " · 已归档") : ""}
                 </small>
                 <small>
+                  <LearningLinks jobs={g.learning}/>
                   {JSON.parse(g.tags).join(" · ")} {g.note.slice(0, 60)}
                 </small>
               </div>

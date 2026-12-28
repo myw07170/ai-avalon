@@ -70,7 +70,8 @@ export class Telemetry implements GameSink {
       return true;
     });
   }
-  private decision({observation, trace, ...d}: TrackedDecision) {
+  private decision({observation, trace,use, ...d}: TrackedDecision) {
+    if(use&&d.commitIndex!=null)this.db.write("INSERT OR REPLACE INTO experience_uses VALUES(?,?,?,?)",d.decisionId,this.id,use.snapshot,JSON.stringify(use));
     if(trace)persistSnapshot(this.db,this.id,d.gameId,trace);
     this.db.write(`INSERT INTO decisions(decisionId,gameAttemptId,playerId,kind,status,commitIndex,data,ownerRunId) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(decisionId) DO UPDATE SET
       status=excluded.status,commitIndex=excluded.commitIndex,data=excluded.data`,

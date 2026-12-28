@@ -16,7 +16,7 @@
 | Context | 决策前本人的合法 PlayerView、知识、合法动作和原始可见历史 |
 | Prompt | 展开或复制最终文本与模块，检查保留和摘录的发言、模块估算、裁剪、重试反馈。Mock 为模拟渲染 |
 | Memory & Beliefs | 决策前、请求记忆、有效更新和提交后状态，身份假设、概率、信任和证据 |
-| Reflection & Experience | 触发统计、先前预测、预测反馈和经验引用。Lab 继续关闭实际经验使用及学习 |
+| Reflection & Experience | 触发统计、先前预测、预测反馈和经验引用。按组记录冻结经验的注入和引用，默认关闭 |
 | Response & Validation | 通过应用层结构校验的输出、显式理由、增量、解析结果、合法性、重试、兜底、救援及提交动作 |
 | Usage | 决策和请求延迟、调用、实际用量、缓存及本地输入估算 |
 
@@ -61,7 +61,7 @@ SQLite v5 在单局结算事务内登记完整胜局和负局。实验模式与 
 | groundTruth | `readGameArchive` 的真实身份、组别及刺杀信息，仅用于终局评价 |
 | review | 完成尝试、结局、时间线、动作和数值观测。与 `readDecisionSnapshot` 一起供已解锁的研究检查器使用 |
 
-`iterateDecisionScenarios` 按场景、动作及座位提取决策前数据，排除未提交、脱敏和必需字段缺失的样本。`iterateLearningSources` 返回公开或私人学习的来源引用，初始状态为 `not_started`。能力按实际覆盖数汇总，启用详细采集也不保证所有决策都有记忆或 Prompt。[Decision Replay](decision-replay.md) 复用归档校验器，支持通过引擎校验的 basic 记录。选择多局后点击 Create Replay Dataset，或从决策检查器点击 Add to Replay Dataset。原局删除后，数据集独立副本仍保留。没有经验生成和跨局写入。
+`iterateDecisionScenarios` 按场景、动作及座位提取决策前数据，排除未提交、脱敏和必需字段缺失的样本。`iterateLearningSources` 返回公开或私人学习的来源引用，初始状态为 `not_started`。能力按实际覆盖数汇总，启用详细采集也不保证所有决策都有记忆或 Prompt。[Decision Replay](decision-replay.md) 复用归档校验器，支持通过引擎校验的 basic 记录。选择多局后点击 Create Replay Dataset，或从决策检查器点击 Add to Replay Dataset。原局删除后，数据集独立副本仍保留。单局和批量工具栏提供 [Generate Experience](experience.md)，须手动预检并确认学习。
 
 | 来源 | 可用范围 |
 | --- | --- |

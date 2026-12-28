@@ -309,6 +309,7 @@ export function verify(a: GameArchiveV1, snapshots: DecisionSnapshotV1[], frames
           content === (event.kind === "SPEECH" ? state.speeches[event.seq]?.content : null),
       ),
   );
+  return state;
 }
 
 export function importGame(m: Manager, raw: unknown) {

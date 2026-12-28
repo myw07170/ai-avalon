@@ -1,3 +1,4 @@
+import {experienceResult} from "./experience-results";
 import { adapters, mean, type Scores } from "./scenarios";
 import { bootstrap, Timings } from "./statistics";
 import type { ReplayRunSnapshotV1, Scenario, Answer, ReplaySampleV1 } from "./replay";
@@ -18,6 +19,7 @@ export type Trial = {
   error?: string;
 };
 export type Step = {
+  experience?:{eligible:number;injected:number;used:number;declared:number;tokens:number;systemTokens:number};
   id: string;
   key: string;
   arm: number;
@@ -99,6 +101,7 @@ export function resource(steps: Step[]) {
     (c) => c.status !== "completed" || c.parseStatus?.startsWith("invalid"),
   ).length;
   return {
+    experience:steps.reduce((a,x)=>{const u=x.experience;if(u)for(const k of Object.keys(a) as (keyof typeof a)[])a[k]+=u[k];return a},{eligible:0,injected:0,used:0,declared:0,tokens:0,systemTokens:0}),
     steps: steps.length,
     calls: calls.length,
     uncertain: calls.filter((c) => c.uncertain).length,
@@ -243,6 +246,10 @@ export function evaluateReplay({ trials, steps, snapshot }: Study) {
     phase: xs[0]!.phase,
     ...resource(xs),
   }));
-  return { version: 1 as const, rows, paired, resources, total: resource(steps) };
+  const experience=snapshot.groups.some(g=>g.frozen)?snapshot.groups.map((g,i)=>{
+    const own=steps.filter(s=>s.arm===i),all=resource(own),valid=own.filter(s=>s.experience&&s.status==="completed");
+    return experienceResult(g,"G"+(i+1),resource(valid).experience,all.input.known===all.calls?all.input.value:null,all.output.known===all.calls?all.output.value:null,valid.length)
+  }):undefined;
+  return { version: 1 as const, rows, paired, resources, total: resource(steps),...(experience&&{experience}) };
 }
 export type ReplayEvaluationV1 = ReturnType<typeof evaluateReplay>;

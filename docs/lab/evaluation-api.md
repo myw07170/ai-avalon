@@ -1,5 +1,11 @@
 # Phase 4B 接入指南
 
+## 冻结经验扩展
+
+结果的可选 experience 数组按组提供训练局数 games、候选池 pool、Top-K、策略与实际注入数 injected。validity = used / declared，coverage = used / injected，分母为零返回 null。tokens 和 systemTokens 分别记录可见经验模块与附加系统消息的估算。来源任务的 learning 与 curation 在 frozen.training 中分开记录，费用缺失时查看 known / calls。
+
+本地 API 的 GET /api/experience-libraries 与 GET /api/learning-jobs 只读。POST /api/learning-jobs/estimate 对比模式，POST /api/learning-jobs/prepare 生成短期确认标识。只有 POST /api/learning-jobs 确认后才执行。暂停和取消使用任务 ID 下的 pause、cancel，审核使用 candidates。恢复、失败重试和未知请求重发分别通过 prepare 提交 resume、retry、unknown，重发未知请求需确认潜在重复费用。详见[经验操作指南](experience.md)。
+
 [研究数据类型](../../lab/core/research.ts) · [评价结果](../../lab/core/engine.ts) · [对比与导出](../../lab/core/comparison.ts) · [指标定义](evaluation.md)
 
 ## 请求与状态

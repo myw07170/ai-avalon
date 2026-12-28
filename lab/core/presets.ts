@@ -16,6 +16,18 @@ export const providerSchema = z.strictObject({ ...base, provider: z.enum(["mock"
 export type Provider = z.infer<typeof providerSchema>;
 export type ProviderStatus = Provider & { keyConfigured: boolean; addressConfigured: boolean };
 
+export const retrievalSchema=z.strictObject({
+ source:z.uuid(), size:z.int().min(0).max(1100).nullable(), seed:z.int().min(0).max(0xffffffff),
+ strategy:z.enum(["none","random","situational","role_aware"]), unit:z.enum(["chars","tokens"])
+});
+export const frozenSchema=z.strictObject({
+ id:z.uuid(),library:z.uuid(),revision:z.int(),hash:z.string().regex(/^[a-f0-9]{64}$/),name:z.string(),
+ training:z.array(z.strictObject({phase:z.enum(["learning","curation"]),currency:z.string().nullable(),calls:z.int(),known:z.int(),tokens:z.int(),amount:z.number().nullable()})).optional(),
+ games:z.int(),total:z.int(),pool:z.int(),poolHash:z.string(),unknown:z.boolean(),
+ direct:z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(), openingMatches:z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
+ overlap:z.array(z.string().regex(/^[a-f0-9]{64}$/)),sameSeed:z.int()
+});
+export type FrozenExperience=z.infer<typeof frozenSchema>;
 const harness = z.strictObject({
   prompt: promptSchema.optional(),
   ...base,
@@ -23,9 +35,11 @@ const harness = z.strictObject({
     includePersona: z.boolean(), includePerspective: z.boolean(), history: historyConfigSchema,
   }),
   memory: memoryConfigSchema.refine(m => !!m.reflection, "Specify reflection explicitly."),
-  experience: experienceConfigSchema.refine(e => !e.use && !e.learn, "Experience is disabled in Lab v1."),
-});
+  experience: experienceConfigSchema.refine(e => !e.learn, "Learning is manual in Lab."),
+  retrieval: retrievalSchema.optional(),
+}).refine(h=>!h.experience.use||!!h.retrieval,"Choose an experience library or snapshot.");
 const model = z.strictObject({
+  rates: z.strictObject({currency:z.string().regex(/^[A-Z]{3}$/),input:z.number().nonnegative(),output:z.number().nonnegative()}).optional(),
   ...base, providerProfileId: z.enum(["mock", "qwen-plan"]),
   model: z.string().trim().min(1).max(200).regex(/^[\w./:@+-]+$/).refine(s => !s.includes("://"), "Enter a model ID, not a URL."),
   temperature: z.number().min(0).max(2).nullable(), maxTokens: z.int().positive().nullable(),
@@ -63,6 +77,7 @@ const experiment = z.strictObject({
   hypothesis: z.string().max(2000).optional(),
   researchQuestion: z.string().max(2000).optional(),
   expectedDifferences: z.array(z.string().max(128).regex(/^[a-zA-Z]+(?:\.[a-zA-Z_]+)*$/)).max(256).optional(),
+  independentTest:z.boolean().optional(),
   traceDetailLevel: z.enum(['basic', 'detailed']).optional(),
   requestConcurrency: z.int().min(1).max(256).optional(),
 }).superRefine((e, ctx) => {

@@ -81,8 +81,8 @@ function Modules({ r }: { r: TokenRow }) {
       />
       <small>
         {l(
-          "Experience is disabled. Shares exclude message framing and retries.",
-          "经验已关闭。占比不含消息封装和重试。",
+          "Experience is measured after trimming. Shares exclude message framing and retries.",
+          "经验按实际裁剪后计量。占比不含消息封装和重试。",
         )}
       </small>
     </>

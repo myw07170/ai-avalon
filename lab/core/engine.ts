@@ -1,3 +1,4 @@
+import {experienceResult} from "./experience-results";
 import { z } from "zod";
 import {TokenAnalysis,analysisSchema} from "./token-analysis";
 import { metrics, proportion, proportionSchema } from "./evaluation";
@@ -275,7 +276,13 @@ export async function evaluate(
   if (run.pairCount > q.paired) warnings.push("incomplete_pairs");
   if (effect && q.paired < 30) warnings.push("small_sample");
   if (effect?.confidence95 && effects.every((x) => x === effects[0])) warnings.push("degenerate");
+  const groupsWithExperience=[run.snapshot.groupA,run.snapshot.groupB];
+  const experience=groupsWithExperience.some(g=>g?.frozen)?observations.slice(1).map((o,i)=>{
+    const u=o.resources.all;
+    return experienceResult(groupsWithExperience[i]!,o.group!,o.experience,u.complete===u.reserved?u.sum.inputTokens:null,u.complete===u.reserved?u.sum.outputTokens:null,o.experience.injectedKnown??0)
+  }):undefined;
   const result = {
+    ...(experience&&{experience}),
     schemaVersion: 1 as const,
     evaluationVersion: version,
     runId: run.runId,

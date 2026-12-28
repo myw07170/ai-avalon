@@ -40,6 +40,7 @@ it("only reads a random account and checks the frozen snapshot table", async () 
       return new Response(null);
     }
     const body = JSON.parse(String(init.body));
+    if (body.p_operation === "version") return Response.json(2);
     expect(body.p_operation).toBe("read");
     reads.push(body.p_user_id);
     return Response.json(pathname.endsWith("/experience_command")
@@ -49,7 +50,7 @@ it("only reads a random account and checks the frozen snapshot table", async () 
   await checkDeployment(env);
   expect(reads).toHaveLength(3);
   expect(new Set(reads).size).toBe(1);
-  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(fetcher).toHaveBeenCalledTimes(5);
 });
 
 it("blocks a missing library even if every RPC returns HTTP 200", async () => {

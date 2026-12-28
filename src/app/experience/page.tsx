@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { BookOpen, LockKeyhole, Plus, Shield, Swords } from "lucide-react";
 import { useOptionalAuthSession } from "@/components/account/AuthGate";
 import { RoleArtwork } from "@/components/table/RoleArtwork";
@@ -189,6 +190,7 @@ function Library() {
           </h1>
           <p className="mt-1 text-sm text-muted">{m.intro}</p>
         </div>
+        <Link href="/reviews" className="ui-button"><BookOpen size={17} />{m.learnHistory}</Link>
         <button className="ui-button ui-button-primary" disabled={busy || !!draft} onClick={() => edit()}>
           <Plus size={17} />
           {m.teach}

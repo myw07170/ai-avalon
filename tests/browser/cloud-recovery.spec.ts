@@ -18,6 +18,7 @@ test.use({ locale: "zh-CN" });
 // Next.js routes are unmodified; no real account, provider or deployment is used.
 let db: PGlite;
 let server: Server;
+let learningCalls = 0;
 const userId = "e7c4a23f-07f6-4f5c-a187-2c3321fc7f62";
 const testUser = { id: userId, aud: "authenticated", role: "authenticated", email: "recovery@example.test", email_confirmed_at: new Date().toISOString(), app_metadata: { provider: "email", providers: ["email"] }, user_metadata: {}, identities: [], created_at: new Date().toISOString() };
 const token = (expiresIn = 3600) => `${Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url")}.${Buffer.from(JSON.stringify({ sub: userId, aud: "authenticated", role: "authenticated", email: testUser.email, exp: Math.floor(Date.now() / 1000) + expiresIn, iat: Math.floor(Date.now() / 1000) })).toString("base64url")}.dGVzdA`;
@@ -48,10 +49,11 @@ test.beforeAll(async () => {
       if(url.pathname==="/fake-provider/chat/completions"){
         const prompt = body.messages.at(-1).content;
         const data = prompt.startsWith("{") ? JSON.parse(prompt) : null;
+        if (data) learningCalls++;
         const reference = prompt.match(/\["([0-9a-f-]{36})","识别换队理由"/)?.[1];
         const value={category:"MERLIN",title:"识别换队理由",content:"换队前先核对发言和票型，再用公开理由表达质疑。",actions:["VOTE"],tags:[],situation:""};
         const output=!data?{reasoning:"ok",approve:true,usedExperienceIds:reference ? [reference] : [],content:"ok",team:[1,2],statement:"ok",success:true,targetId:1}:
-          data.findings?{operations:[{op:"ADD",value,reason:"减小暴露风险"}]}:
+          data.findings || data.publicReplay ?{operations:[{op:"ADD",value,reason:"减小暴露风险"}]}:
           {analysis:"仅供本人复盘",feedback:[],proposals:data.role==="MERLIN"?[value]:[]};
         reply({choices:[{message:{content:JSON.stringify(output)}}],usage:{prompt_tokens:80,completion_tokens:20}});return;
       }
@@ -81,7 +83,8 @@ test.beforeAll(async () => {
           const data=await db.query("select review_snapshot from public.game_sessions where user_id=$1 and id=$2",[userId,id]);
           reply(data.rows[0]);return;
         }
-        reply([]);return;
+        const rows = await db.query("select id,ended_at,player_count,human_seat,winner,win_reason,good_score,evil_score,ai_calls_used from public.game_sessions where user_id=$1 and status='ended' and review_snapshot is not null order by ended_at desc",[userId]);
+        reply(rows.rows);return;
       }
       reply({ message: `Unhandled test endpoint: ${url.pathname}` }, 404);
     } catch (error) { reply({ code: "P0001", message: (error as Error).message }, 400); }
@@ -391,8 +394,30 @@ test("platform learns after close, another Merlin cites the locked strategy and 
     expect(sent).toBe(true);
     const citations = decisions.flatMap((record) => record.experienceTrace?.used ?? []);
     expect([...new Set(citations)]).toEqual(expected ? [expected] : []);
+    const before = learningCalls;
     if (seed === 31) await page.close();
     const status = async () => (await api.get("/api/game-sessions/" + id + "/learning")).json();
+    const review = await context.newPage();
+    await review.goto("/reviews/" + id);
+    await expect(review.getByRole("button",{name:"从本局学习经验"})).toBeVisible();
+    await review.reload();
+    await review.getByRole("button",{name:"从本局学习经验"}).click();
+    await expect(review.getByText(/学习不扣减游戏局数/)).toBeVisible();
+    await expect(review.getByText(/预计模型调用次数.*6/)).toBeVisible();
+    expect((await status()).stage).toBe("unlearned");
+    expect(learningCalls).toBe(before);
+    if (seed === 31) {
+      await review.getByRole("button",{name:"关闭",exact:true}).click();
+      await review.goto("/experience");
+      await review.getByRole("link",{name:"从历史对局学习"}).click();
+      await review.getByRole("checkbox").first().check();
+      await review.getByRole("button",{name:/学习所选对局/}).click();
+      await expect(review.getByText(/预计模型调用次数.*6/)).toBeVisible();
+      expect(learningCalls).toBe(before);
+    }
+    await review.getByRole("button",{name:"确认学习"}).click();
+    await expect.poll(async () => (await status()).stage).not.toBe("unlearned");
+    await review.close();
     await expect.poll(async () => (await status())?.stage, { timeout: 20000 }).toBe("complete");
     expect((await status()).steps).toHaveLength(6);
     expect(
@@ -416,4 +441,44 @@ test("platform learns after close, another Merlin cites the locked strategy and 
   expect(await library()).toMatchObject([{ id: entryId, mode: "DISABLED", locked: true }]);
   await history.reload();
   await expect(history.getByText("新增 · 识别换队理由")).toBeVisible();
+});
+
+test("mobile English batch learns older public reviews with original BYOK only on confirmation", async ({page}) => {
+  await signIn(page);
+  const review = await reviewFixture("en",true,true);
+  const ids = [crypto.randomUUID(), crypto.randomUUID()];
+  const model = { provider:"custom",model:"local-replay",baseUrl:"http://127.0.0.1:54329/fake-provider" };
+  for (const id of ids) {
+    await db.query(`insert into public.game_sessions
+      (id,user_id,status,ended_at,ai_call_limit,review_version,review_snapshot,
+       player_count,winner,win_reason,good_score,evil_score,llm_source)
+       values ($1,$2,'ended',now(),250,1,$3,9,$4,$5,$6,$7,'user')`,
+       [id,userId,JSON.stringify(review),review.summary.winner,review.summary.winReason,
+        review.summary.goodScore,review.summary.evilScore]);
+    await db.query("insert into public.experience_sources(session_id,user_id,model) values($1,$2,$3)",
+      [id,userId,JSON.stringify(model)]);
+  }
+  await page.evaluate(() => localStorage.setItem("avalon.locale","en"));
+  await page.setViewportSize({width:390,height:844});
+  const before = learningCalls;
+  await page.goto("/reviews");
+  await page.reload();
+  for (const id of ids) await page.getByRole("listitem").filter({has:page.locator('a[href="/reviews/'+id+'"]')}).getByRole("checkbox").check();
+  await page.getByRole("button",{name:/Learn from selected games/}).click();
+  const dialog=page.getByRole("dialog");
+  await expect(dialog.getByText(/Estimated model calls.*2/)).toBeVisible();
+  await expect(dialog.getByRole("option",{name:/Public Replay Learning/})).toHaveCount(2);
+  await expect(dialog.getByText(/may charge you/)).toHaveCount(2);
+  await expect(dialog.getByRole("button",{name:"Confirm learning"})).toBeDisabled();
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  expect(learningCalls).toBe(before);
+  for (const field of await dialog.locator('input[type=password]').all()) await field.fill("offline-only-key");
+  await dialog.getByRole("button",{name:"Confirm learning"}).click();
+  await expect.poll(async() => (await db.query("select count(*)::int as n from public.experience_learning_jobs where session_id=any($1::uuid[]) and stage='complete'",[ids])).rows[0],
+    {timeout:20000}).toEqual({n:2});
+  expect(learningCalls).toBe(before+2);
+  await page.goto("/reviews/"+ids[0]);
+  await expect(page.getByRole("button",{name:"Learn again"})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  expect(learningCalls).toBe(before+2);
 });

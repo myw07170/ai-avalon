@@ -169,6 +169,7 @@ describe("validated learning", () => {
     expect(result.summary.changes).toHaveLength(6);
     expect(result.library.entries[0]?.stats.SUPPORTED).toBe(1);
     expect(result.library.entries[1]?.weight).toBe(-1);
+    expect(result.summary.counterexamples).toContainEqual(expect.objectContaining({id:result.library.entries[1]?.id}));
     expect(result.library.entries[2]).toMatchObject({ mode: "DISABLED", content: "change" });
     expect(result.library.entries).toHaveLength(5);
   });

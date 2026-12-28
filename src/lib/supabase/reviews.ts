@@ -1,3 +1,4 @@
+import { learningLimits } from "./learning-limits";
 import type { SavedReviewSnapshot, ReviewSummary } from "@/lib/reviews";
 import { isSavedReviewSnapshot } from "@/lib/reviews";
 import type { Team, WinReason } from "@/lib/game";
@@ -55,7 +56,21 @@ export async function listGameReviewSummaries(userId: string): Promise<ReviewSum
       error.message,
     );
   }
-  return (data ?? []).flatMap(summaryFromRow);
+  const summaries = (data ?? []).flatMap(summaryFromRow);
+  if (summaries.length) {
+    try {
+      const { data: statuses, error } = await supabase.rpc("experience_command", {
+        p_user_id: userId, p_operation: "manual_list", p_payload: {},
+      });
+      const maxBatch = learningLimits().batch;
+      if (!error && statuses) for (const summary of summaries) {
+        const item = statuses[summary.id];
+        const unavailable = !item ? "DATA" : item.source === "user" && !item.hasModel ? "MODEL" : undefined;
+        summary.learning = { stage: item?.stage ?? "unavailable", unavailable, maxBatch };
+      }
+    } catch { /* History must remain available during a learning outage. */ }
+  }
+  return summaries;
 }
 
 export async function saveGameReview({

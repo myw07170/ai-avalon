@@ -9,5 +9,6 @@ select cron.schedule('avalon-experience', '* * * * *', $job$
     body := '{}'::jsonb,
     timeout_milliseconds := 15000
   ) where exists(select 1 from public.experience_learning_jobs
-    where material is not null and (expires_at <= now() or (source='platform' and stage in ('reviewing','curating'))));
+    where material is not null and (expires_at <= now() or (confirmed_at is not null and source='platform' and stage in ('queued','reviewing','curating')))) or exists(select from public.experience_learning_steps where state='sent' and until_at<=now())
+    or exists(select from public.experience_requests where created_at<now()-interval '30 days');
 $job$);

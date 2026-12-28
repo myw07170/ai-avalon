@@ -1,15 +1,24 @@
 "use client";
 
 import Link from "next/link";
+import { ManualLearning } from "./ManualLearning";
+import type { LearningStage } from "@/lib/reviews";
 import { useEffect, useState } from "react";
 import { BookOpen } from "lucide-react";
-import { useMessages } from "@/i18n/useMessages";
+import { useLocale, useMessages } from "@/i18n/useMessages";
 import type { Change } from "@/lib/ai/harness/experience/apply";
 import type { Entry } from "@/lib/ai/harness/experience/model";
 import type { LearningTrace } from "@/lib/ai/harness/experience/learning";
 
 type Report = {
-  stage: "reviewing" | "curating" | "partial" | "complete" | "failed" | "expired";
+  stage: LearningStage;
+  confirmedAt?: string | null;
+  endedAt: string;
+  runId: string;
+  method?: "public" | "detailed";
+  enabled: boolean;
+  unavailable?: "MODEL" | "DATA";
+  reports: Report[];
   model?: string;
   provider?: string;
   endpoint?: string;
@@ -27,10 +36,32 @@ type Report = {
   summary: {
     changes?: (Change & { current: Pick<Entry, "version" | "mode" | "locked"> | null })[];
     skipped?: string[];
+    counterexamples?: { id: string; title: string; reason: string }[];
   };
 };
 export function LearningPanel({ id }: { id: string }) {
   const m = useMessages().experience;
+  const locale = useLocale();
+  const [issue, setIssue] = useState("");
+  function explain(code: string) {
+    switch (code) {
+      case "BUDGET":
+      case "PAUSED":
+      case "RATE":
+      case "INVALID_OUTPUT":
+      case "CONTEXT_LIMIT":
+      case "PROVIDER_TIMEOUT":
+      case "PROVIDER_REJECTED":
+      case "PROVIDER_UNAVAILABLE":
+      case "CONFIG_MISSING":
+        return m[code];
+      case "CONFLICT":
+      case "MISSING":
+        return m.changedGame;
+      default:
+        return m.error;
+    }
+  }
   const [report, setReport] = useState<Report | null>();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -49,7 +80,7 @@ export function LearningPanel({ id }: { id: string }) {
         if (!active) return;
         setError(false);
         setReport(data);
-        if (data && ["reviewing", "curating"].includes(data.stage))
+        if (data && ["queued", "reviewing", "curating"].includes(data.stage))
           timer = setTimeout(read, document.hidden ? 15000 : 2500);
       } catch {
         if (active) setError(true);
@@ -65,11 +96,12 @@ export function LearningPanel({ id }: { id: string }) {
   }, [path, revision]);
   const reload = () => {
     setError(false);
+    setIssue("");
     refresh((n) => n + 1);
   };
   const failure = error && (
     <p className="text-mordred" role="alert">
-      {m.error}{" "}
+      {issue || m.error}{" "}
       <button className="ui-button" onClick={reload}>
         {m.reload}
       </button>
@@ -78,7 +110,7 @@ export function LearningPanel({ id }: { id: string }) {
   if (!report) return failure;
   const byok = report.source === "user";
   const done = report.steps.filter((s) => s.seat >= 0 && s.state === "ok").length;
-  const running = report.stage === "reviewing" || report.stage === "curating";
+  const running = report.stage === "queued" || report.stage === "reviewing" || report.stage === "curating";
   const wait = running && byok && !report.steps.some((s) => s.busy && ["claimed", "sent"].includes(s.state));
   const retry = report.retryable;
   const changes = report.summary.changes ?? [];
@@ -96,9 +128,17 @@ export function LearningPanel({ id }: { id: string }) {
         const response = await fetch(path + "/" + action, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ apiKey: byok ? apiKey : undefined, confirm: true }),
+          body: JSON.stringify({
+            apiKey: byok ? apiKey : undefined,
+            confirm: true,
+            runId: report.runId,
+            requestId: crypto.randomUUID(),
+          }),
         });
-        if (!response.ok) throw Error();
+        if (!response.ok) {
+          setIssue(explain((await response.json()).code));
+          throw Error();
+        }
         if (!(await response.json()).more) break;
         reload();
       }
@@ -138,9 +178,66 @@ export function LearningPanel({ id }: { id: string }) {
           {m.title}
         </Link>
       </div>
+      <Link href={"/reviews/" + id} className="block text-xs text-muted underline">
+        {m.gameCount} · {new Date(report.endedAt).toLocaleString(locale)} · {id.slice(0, 8)}
+      </Link>
+      {report.confirmedAt === null && report.stage === "failed" && <p>{m.legacy}</p>}
       <p aria-live="polite">
-        {m[report.stage]} · {done} / {report.total} AI
+        {m[report.stage]} {report.method && " · " + m[report.method]}
+        {!!report.total && (
+          <>
+            {" "}
+            · {done} / {report.total} AI
+          </>
+        )}
       </p>
+      {!report.enabled && <p>{m.PAUSED}</p>}
+      {report.unavailable && <p>{m[report.unavailable]}</p>}
+      {!running && !retry && (
+        <ManualLearning
+          ids={[id]}
+          onChange={reload}
+          disabled={!report.enabled || !!report.unavailable}
+          label={["unlearned", "unavailable"].includes(report.stage) ? m.learnGame : m.learnAgain}
+        />
+      )}
+      {wait && <p>{m.pendingKey}</p>}
+      {report.steps
+        .filter((s) => s.metrics?.error)
+        .map((s) => (
+          <p key={s.seat + "-" + s.attempt} className="text-muted">
+            {m.failedStep} · {s.seat < 0 ? m.learning : "AI " + (s.seat + 1)} · {explain(s.metrics!.error!)}
+          </p>
+        ))}
+      {report.summary.counterexamples?.map((c) => (
+        <p key={c.id}>
+          {m.counter} · {c.title} · {c.reason}
+        </p>
+      ))}
+      {report.reports.length > 0 && (
+        <details className="space-y-2">
+          <summary className="cursor-pointer text-brass">
+            {m.past} · {report.reports.length}
+          </summary>
+          {report.reports.map((old) => (
+            <article className="border-t border-ink-line pt-2" key={old.runId}>
+              <p>
+                {m[old.stage]} · {old.method && m[old.method]}
+              </p>
+              {old.summary.changes?.map((c, i) => (
+                <p key={i}>
+                  {m[c.op]} · {c.title} · {c.reason}
+                </p>
+              ))}
+              {old.summary.counterexamples?.map((c) => (
+                <p key={c.id}>
+                  {m.counter} · {c.title} · {c.reason}
+                </p>
+              ))}
+            </article>
+          ))}
+        </details>
+      )}
       {running && <progress className="w-full accent-brass" max={report.total + 1} value={done} />}
       {report.steps.some((s) => s.state === "unknown") && <p className="text-mordred">{m.unknown}</p>}
       {report.stage === "complete" && !changes.length && <p>{m.emptyResult}</p>}
@@ -195,14 +292,19 @@ export function LearningPanel({ id }: { id: string }) {
               : m.protection}
         </p>
       )}
-      <p className="tabular text-xs text-muted">
-        {m.calls} {calls.length} · Tokens{" "}
-        {calls.length && calls.every((s) => s.metrics?.input !== undefined)
-          ? calls.reduce((n, s) => n + s.metrics!.input! + s.metrics!.output!, 0)
-          : "—"}
-      </p>
-      {(wait || retry) && !busy && (
+      {report.stage !== "unlearned" && (
+        <p className="tabular text-xs text-muted">
+          {m.calls} {calls.length} · Tokens{" "}
+          {calls.length && calls.every((s) => s.metrics?.input !== undefined)
+            ? calls.reduce((n, s) => n + s.metrics!.input! + s.metrics!.output!, 0)
+            : "—"}
+        </p>
+      )}
+      {(wait || retry) && report.enabled && !report.unavailable && !busy && (
         <div className="space-y-2">
+          <p>
+            {m.free} {byok && m.charged}
+          </p>
           {byok && (
             <p className="break-all text-muted">
               {report.provider} · {report.model} · {report.endpoint}

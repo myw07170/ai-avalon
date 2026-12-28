@@ -51,7 +51,7 @@ const stateSchema = z.object({
   assassination: z.object({ assassinId: seat, targetId: seat, hit: z.boolean() }).nullable(), winner: team.nullable(), winReason: reason.nullable(), log: z.array(eventSchema),
 }) satisfies z.ZodType<GameState>;
 
-const decisionSchema = z.object({
+export const decisionSchema = z.object({
   experienceTrace: traceSchema.optional(),
   attempt: z.int().nonnegative().optional(), attempts: z.int().nonnegative().optional(), memoryTrace: memoryTraceSchema.optional(),
   playerId: seat, kind: aiDecisionKindSchema, phase, missionIndex: z.number().int(), action: actionSchema,

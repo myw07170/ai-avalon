@@ -12,7 +12,9 @@ export function reviewDecision(record: DecisionRecord): DecisionRecord {
     result: { payload: result.payload, fallback: result.fallback } };
 }
 
+export type LearningStage = "unlearned" | "queued" | "reviewing" | "curating" | "partial" | "complete" | "failed" | "expired" | "unavailable";
 export interface ReviewSummary {
+  learning?: { maxBatch: number; stage: LearningStage; unavailable?: "MODEL" | "DATA" };
   id: string;
   endedAt: string;
   playerCount: number;

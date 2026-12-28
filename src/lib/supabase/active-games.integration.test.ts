@@ -9,8 +9,8 @@ import { newHistoryCheckpoint, resolveGameHarnesses } from "../ai/harness/config
 import { MEMORY_PRESETS } from "../ai/harness/presets";
 import { resolveProductionHarnesses } from "../ai/harness/production";
 import { newMemoryCheckpoint } from "../ai/harness/memory";
-import { isSavedReviewSnapshot } from "../reviews";
-import { createRng, toPlayerView } from "../game";
+import { createSavedReviewSnapshot, isSavedReviewSnapshot } from "../reviews";
+import { createRng, toPlayerView, toSpectatorView } from "../game";
 
 const mocked = vi.hoisted(() => ({ user: "", rpc: vi.fn(), synthesize: vi.fn() }));
 vi.mock("./route", () => ({ createSupabaseAdminClient: () => ({ rpc: mocked.rpc }) }));
@@ -33,7 +33,8 @@ import { POST as voiceRoute } from "@/app/api/tts/route";
 import { POST as startRoute } from "@/app/api/game-sessions/route";
 import { enabled, type Entry, type Strategy } from "../ai/harness/experience/model";
 import { command as exp, libraryRepository, manage } from "./experience";
-import { runBatch, runDue } from "./learning";
+import { loadSource } from "./learning-source";
+import { batchRoute, learningRoute, confirmLearning, runBatch, runDue } from "./learning";
 import {
   startActiveGame, verifyActiveGameRequest, authorizeActiveGameAiCall,
   finishActiveGameFromReviewRequest, finishActiveGame, saveActiveGame,
@@ -41,6 +42,27 @@ import {
 
 let db: PGlite;
 let user: string;
+const legacyOwner = crypto.randomUUID();
+const legacyIds = Array.from({length:5},() => crypto.randomUUID());
+async function seedLegacyJobs() {
+  await db.query("insert into auth.users(id) values ($1)",[legacyOwner]);
+  const initial = savedGame(45);
+  const rng = createRng(initial.rngState);
+  const final = await runGame({state:initial.checkpoint.state,client:createMockAiClient(rng),rng});
+  const review = createSavedReviewSnapshot({view:toSpectatorView(final),decisions:[],avatarSeed:3})!;
+  for (const [i,id] of legacyIds.entries()) {
+    await db.query(`insert into public.game_sessions(id,user_id,status,ended_at,ai_call_limit,review_version,
+      review_snapshot,player_count,winner,win_reason,good_score,evil_score,llm_source)
+      values ($1,$2,'ended',now(),250,1,$3,5,$4,$5,$6,$7,$8)`,
+      [id,legacyOwner,JSON.stringify(review),final.winner,final.winReason,final.goodScore,final.evilScore,i===4?"user":"platform"]);
+    if (i===0 || i===4) continue;
+    await db.query(`insert into public.experience_learning_jobs(session_id,user_id,game_id,source,total,stage,summary)
+      values ($1,$2,$3,'platform',5,$4,'{"changes":[],"skipped":["FULL"]}')`,
+      [id,legacyOwner,crypto.randomUUID(),i===3?"complete":"reviewing"]);
+    await db.query(`insert into public.experience_learning_steps(session_id,seat,attempt,state,claim,until_at)
+      values($1,0,0,$2,gen_random_uuid(),now()+interval '5 minutes')`,[id,i===1?"pending":i===2?"sent":"ok"]);
+  }
+}
 const migrationGames = [9, 10].map(count => ({
   count, userId: crypto.randomUUID(), writerId: crypto.randomUUID(),
   snapshot: { ...savedGame(7, 0, count), aiMode: "remote" as const },
@@ -78,6 +100,7 @@ beforeAll(async () => {
           values ($1, 'ended', now(), 100, $2, 1, $3)`, [userId, count, JSON.stringify(review)]);
       }
     }
+    if (file.endsWith("_manual_experience_learning.sql")) await seedLegacyJobs();
     await db.exec(readFileSync(new URL(file, migrations), "utf8"));
   }
   mocked.rpc.mockImplementation(async (_name, args) => {
@@ -189,6 +212,14 @@ async function play(seed: number, onEntry?: (e: Entry | undefined, role: string)
   await finishActiveGame(user, game.handle);
   return snapshot.gameSessionId!;
 }
+async function manual(id: string, retry = false, method = "detailed", again = false) {
+  const {info} = await loadSource(user,id);
+  const response = await confirmLearning(user,{
+    requestId:crypto.randomUUID(), confirm:true,locale:"en",
+    items:[{id,source:info.source,previous:info.previous,method,again}],
+  },retry);
+  return response.jobs[0]!.runId;
+}
 it("starts a production v5 game once and runs platform learning without charging again", async () => {
   await db.query("update public.user_credits set games_remaining=1 where user_id=$1", [user]);
   const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
@@ -203,6 +234,12 @@ it("starts a production v5 game once and runs platform learning without charging
   vi.stubGlobal("fetch", fetcher);
   try {
     const id = await play(42, undefined, "platform");
+    await runDue();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await exp(user, "status", { id })).toBeNull();
+    expect((await loadSource(user,id)).info).toMatchObject({stage:"unlearned",detailedCalls:6});
+    await manual(id);
+    expect(await exp(user,"claim",{id,source:"platform"})).toBeNull();
     await runDue();
     await runDue();
     expect(await exp(user, "status", { id })).toMatchObject({ stage: "complete" });
@@ -232,6 +269,7 @@ it("learns once, locks, transfers Merlin strategy and disables across three v5 g
   vi.stubGlobal("fetch", fetcher);
   try {
     const id = await play(42);
+    await manual(id);
     await Promise.all([runBatch(user, id, key), runBatch(user, id, key)]);
     for (let n = 0; n < 6; n++) await runBatch(user, id, key);
     const status = await exp<{ stage: string; summary: unknown }>(user, "status", { id });
@@ -268,27 +306,28 @@ it("learns once, locks, transfers Merlin strategy and disables across three v5 g
 }, 30000);
 it("does not automatically resend unknown charges and grants one supplemental pass", async () => {
   const id = await play(33);
-  const payload = { id, source: "user" };
-  const batch = await exp<{ steps: { claim: string; seat: number }[] }>(user, "claim", payload);
+  const runId=await manual(id);
+  const payload = { id, runId, source: "user" };
+  const batch = await exp<{ steps: { claim: string; seat: number }[] }>(user, "manual_claim", payload);
   const one = batch.steps.find((s) => s.seat === 0)!;
-  const step = { id, seat: 0, claim: one.claim };
-  expect(await exp(user, "sent", step)).toBe(true);
-  expect(await exp(user, "sent", step)).toBe(false);
+  const step = { id, runId, seat: 0, claim: one.claim };
+  expect(await exp(user, "manual_sent", step)).toBe(true);
+  expect(await exp(user, "manual_sent", step)).toBe(false);
   await db.query(
     "update public.experience_learning_steps set until_at=now()-interval '1 minute' where session_id=$1",
     [id],
   );
-  const resumed = await exp<{ steps: { state: string; seat: number }[] }>(user, "claim", payload);
+  const resumed = await exp<{ steps: { state: string; seat: number }[] }>(user, "manual_claim", payload);
   expect(resumed.steps.find((s) => s.seat === 0)?.state).toBe("unknown");
   await db.query(
     "update public.experience_learning_steps set state='failed' where session_id=$1 and seat>=0",
     [id],
   );
-  await exp(user, "claim", payload);
-  expect(await exp(user, "retry", { id })).toBe(true);
+  await exp(user, "manual_claim", payload);
+  await manual(id,true);
   expect(await exp(user, "retry", { id })).toBeNull();
   await db.query("update public.game_sessions set review_snapshot=null where id=$1", [id]);
-  expect(await exp(user, "claim", payload)).toBeNull();
+  expect(await exp(user, "manual_claim", payload)).toBeNull();
 }, 20000);
 
 it("settles partial learning, retries only the failed reviewer and curator, and expires secrets", async () => {
@@ -305,12 +344,13 @@ it("settles partial learning, retries only the failed reviewer and curator, and 
   });
   vi.stubGlobal("fetch", fetcher);
   try {
-    expect(await exp(null, "due")).toEqual([]);
+    await manual(id);
+    expect(await exp(null, "manual_due")).toEqual([]);
     expect(await runBatch(user, id)).toBe(false);
     for (let n = 0; n < 5; n++) await runBatch(user, id, "offline-only");
     expect(fetcher).toHaveBeenCalledTimes(6);
     expect(await exp(user, "status", { id })).toMatchObject({ stage: "partial", retryable: true });
-    expect(await exp(user, "retry", { id })).toBe(true);
+    await manual(id,true);
     bad = false;
     for (let n = 0; n < 5; n++) await runBatch(user, id, "offline-only");
     expect(fetcher).toHaveBeenCalledTimes(8);
@@ -320,17 +360,150 @@ it("settles partial learning, retries only the failed reviewer and curator, and 
       attempt: 1,
     });
     const another = await play(52);
+    await manual(another);
     await db.query(
       "update public.experience_learning_jobs set expires_at=now()-interval '1 second' where session_id=$1",
       [another],
     );
-    await exp(null, "due");
+    await exp(null, "manual_due");
     expect(await exp(user, "status", { id: another })).toMatchObject({ stage: "expired", retryable: false });
     expect(await exp(user, "claim", { id: another, source: "user" })).toBeNull();
   } finally {
     vi.unstubAllGlobals();
   }
 }, 20000);
+
+it("migrates old pending, in-flight and completed records, learns from a real v1 public replay only",async () => {
+  user = mocked.user = legacyOwner;
+  const [id,pending,sent,complete,missingModel] = legacyIds as [string,string,string,string,string];
+  expect((await loadSource(user,pending)).info.stage).toBe("unlearned");
+  expect((await loadSource(user,sent)).info.unknown).toBe(true);
+  expect((await loadSource(user,complete)).status?.summary.skipped).toEqual(["FULL"]);
+  expect((await loadSource(user,missingModel)).info.unavailable).toBe("MODEL");
+  expect(await exp(null,"manual_due")).toEqual([]);
+  await expect(manual(sent,false,"public",true)).rejects.toThrow("CONFLICT");
+  expect(await exp(user,"sent",{id:pending})).toBeNull();
+  const provider = vi.fn(async (_url:string,init:RequestInit) => {
+    const data = JSON.parse(JSON.parse(String(init.body)).messages[1].content);
+    expect(data.publicReplay.phase).toBe("GAME_OVER");
+    expect(data.publicReplay.reveal.roles).toBeTruthy();
+    expect(JSON.stringify(data)).not.toMatch(/cards|reasoning|memory|knowledge|decisions|selfRole|feedback|persona|library/);
+    const reply = {operations:[{op:"ADD",value:tactic,reason:"Use public clues"}]};
+    return Response.json({choices:[{message:{content:JSON.stringify(reply)}}]});
+  });
+  vi.stubEnv("LLM_PROVIDER","openai"); vi.stubEnv("LLM_API_KEY","test-only"); vi.stubEnv("LLM_MODEL","offline");
+  vi.stubGlobal("fetch",provider);
+  try {
+    const info=(await loadSource(user,id)).info;
+    expect(info).toMatchObject({stage:"unlearned",detailedCalls:null});
+    const body = { requestId:crypto.randomUUID(),confirm:true,locale:"zh",
+      items:[{id,method:"public",previous:null,source:"platform",again:false}] };
+    const preview=await batchRoute(request("POST",{ids:[id]}),"preview");
+    expect(preview.status).toBe(200);
+    expect((await batchRoute(request("POST",{...body,review:{}}),"start")).status).toBe(400);
+    expect((await batchRoute(request("POST",{...body,confirm:false}),"start")).status).toBe(400);
+    expect(provider).not.toHaveBeenCalled();
+    vi.stubEnv("EXPERIENCE_PLATFORM_DAILY_USER_CALLS","0");
+    await expect(confirmLearning(user,body)).rejects.toThrow("BUDGET");
+    vi.stubEnv("EXPERIENCE_PLATFORM_DAILY_USER_CALLS","1");
+    const first=await confirmLearning(user,body);
+    expect(first.duplicate).toBe(false);
+    expect((await confirmLearning(user,body)).duplicate).toBe(true);
+    await expect(manual(pending,false,"public")).rejects.toThrow("BUDGET");
+    await runDue();
+    expect(provider).not.toHaveBeenCalled(); // old sent request still holds the account lease
+    await db.query("update public.experience_learning_steps set until_at=now()-interval '1 second' where session_id=$1",[sent]);
+    await runDue(); await runDue();
+    expect((await loadSource(user,sent)).status?.steps[0]?.state).toBe("unknown");
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect((await loadSource(user,id)).info.stage).toBe("complete");
+    const entry=(await libraryRepository(user).read()).entries[0]!;
+    expect(entry.stats.used).toBe(0);
+    vi.stubEnv("EXPERIENCE_PLATFORM_DAILY_USER_CALLS","2");
+    await expect(manual(id,false,"public")).rejects.toThrow("CONFLICT");
+    await manual(id,false,"public",true);
+    await runDue();
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect((await libraryRepository(user).read()).entries).toEqual([entry]);
+    expect((await loadSource(user,id)).reports).toHaveLength(1);
+    expect((await db.query("select calls from public.experience_usage where user_id=$1",[user])).rows).toEqual([{calls:2}]);
+    mocked.user=crypto.randomUUID();
+    expect((await learningRoute(request("GET"),id,"status")).status).toBe(404);
+    expect((await batchRoute(request("POST",body),"start")).status).toBe(404);
+    await db.query("update public.game_sessions set review_snapshot=null where id=$1",[id]);
+    expect((await db.query("select * from public.experience_reports where session_id=$1",[id])).rows).toEqual([]);
+    expect((await db.query("select * from public.experience_sources where session_id=$1",[id])).rows).toEqual([]);
+  } finally {vi.unstubAllEnvs();vi.unstubAllGlobals();}
+},30000);
+
+it("rejects implicit BYOK continuation, forged source, invalid game and stale claim after deletion",async () => {
+  const id = await play(31);
+  const step = () => learningRoute(request("POST",{apiKey:"old-client-key"}),id,"continue");
+  expect((await step()).ok).toBe(false);
+  const body = { requestId:crypto.randomUUID(),confirm:true,locale:"en",
+    items:[{id,method:"detailed",previous:null,source:"platform",again:false}] };
+  expect((await batchRoute(request("POST",body),"start")).ok).toBe(false);
+  const runId = await manual(id);
+  expect((await step()).status).toBe(400);
+  const batch = await exp<{steps:{claim:string;seat:number}[]}>(user,"manual_claim",{id,runId,source:"user"});
+  const {claim,seat} = batch.steps.find(s => s.claim)!;
+  await db.query("update public.game_sessions set review_snapshot=null where id=$1",[id]);
+  expect(await exp(user,"manual_sent",{id,runId,claim,seat})).toBeNull();
+  const bad = await play(42);
+  await db.query("update public.game_sessions set review_snapshot=jsonb_set(review_snapshot,'{view,phase}','\"TEAM_VOTE\"') where id=$1",[bad]);
+  expect((await loadSource(user,bad)).info.unavailable).toBe("DATA");
+  await expect(manual(bad,false,"public")).rejects.toThrow("UNAVAILABLE");
+},30000);
+
+it("reserves a platform batch atomically, enforces global limits, and leaves payment records unchanged", async () => {
+  await db.query("update public.user_credits set games_remaining=2 where user_id=$1",[user]);
+  const ids = [await play(31,undefined,"platform"), await play(42,undefined,"platform")];
+  const balances = async () => (await db.query(`
+    select games_remaining,
+      (select jsonb_agg(to_jsonb(g)-'review_snapshot' order by id) from public.game_sessions g where user_id=$1) games,
+      (select jsonb_agg(to_jsonb(r) order by request_id) from public.game_start_requests r where user_id=$1) starts
+    from public.user_credits where user_id=$1`,[user])).rows;
+  const before = await balances();
+  const payload = {
+    requestId:crypto.randomUUID(), confirm:true, locale:"en",
+    items:ids.map(id => ({id,method:"public",previous:null,source:"platform",again:false})),
+  };
+  try {
+    vi.stubEnv("EXPERIENCE_PLATFORM_DAILY_GLOBAL_CALLS","0");
+    await expect(confirmLearning(user,payload)).rejects.toThrow("BUDGET");
+    vi.stubEnv("EXPERIENCE_PLATFORM_DAILY_GLOBAL_CALLS","1000");
+    vi.stubEnv("EXPERIENCE_PLATFORM_DAILY_USER_CALLS","1");
+    await expect(confirmLearning(user,payload)).rejects.toThrow("BUDGET");
+    expect(await exp(user,"status",{id:ids[0]})).toBeNull();
+    vi.stubEnv("EXPERIENCE_PLATFORM_DAILY_USER_CALLS","2");
+    vi.stubEnv("EXPERIENCE_LEARNING_ENABLED","false");
+    await expect(confirmLearning(user,payload)).rejects.toThrow("PAUSED");
+    vi.stubEnv("EXPERIENCE_LEARNING_ENABLED","true");
+    const jobs = await confirmLearning(user,payload);
+    expect(jobs.jobs).toHaveLength(2);
+    expect((await db.query("select reserved from public.experience_learning_jobs where user_id=$1",[user])).rows)
+      .toEqual([{reserved:1},{reserved:1}]);
+    const fake = vi.fn(async() => Response.json({choices:[{message:{content:'{"operations":[]}'}}]}));
+    vi.stubGlobal("fetch",fake);
+    vi.stubEnv("LLM_PROVIDER","openai");
+    vi.stubEnv("LLM_API_KEY","test-only");
+    vi.stubEnv("LLM_MODEL","offline");
+    await Promise.all([runDue(),runDue()]);
+    await runDue();
+    expect(fake).toHaveBeenCalledTimes(2);
+    expect(await balances()).toEqual(before);
+    expect((await db.query("select calls from public.experience_usage where user_id=$1",[user])).rows).toEqual([{calls:2}]);
+    for (const role of ["anon","authenticated"]) {
+      await expect(db.transaction(async tx => {
+        await tx.exec("set local role "+role);
+        await tx.query("select * from public.experience_sources");
+      })).rejects.toThrow("permission denied");
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+},30000);
 
 function reserveVoice(owner: string, characters: number) {
   return db.transaction(async (tx) => {

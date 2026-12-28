@@ -176,7 +176,7 @@ export function SetupScreen({ draft, onDraftChange }: SetupScreenProps) {
             </button>
           </div>
           {session && aiMode==="remote" && userLlmConfig && <p className="text-xs leading-relaxed text-muted">
-            {msg.experience.cost} {draft.playerCount+(seated?0:1)} · {msg.experience.charged}
+            {msg.experience.cost}
           </p>}
           {!seated && aiMode === "remote" && (
             <Notice tone="warning">{msg.setup.spectateCostNote}</Notice>

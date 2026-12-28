@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { learningLimits as limits } from "./learning-limits";
 import { z } from "zod";
 import {
   callProvider,
@@ -14,37 +15,27 @@ import {
   planSchema,
   prepareCuration,
   prepareReview,
+  preparePublicReview,
   type LearningInput,
   type LearningTrace,
   type Findings,
 } from "../ai/harness/experience/learning";
-import { type ExperienceConfig } from "../ai/harness/experience/model";
+import { enabled, type ExperienceSnapshot } from "../ai/harness/experience/model";
 import { command, containsName, ExperienceError, experienceRoute, libraryRepository } from "./experience";
+
+import { inputFor, loadSource, type LearningStatus, type Method } from "./learning-source";
 
 type Step = { seat: number; attempt: number; claim: string; state: string; result: unknown };
 interface Job {
   total: number;
   attempt: number;
-  view: LearningInput["view"];
-  library: LearningInput["library"];
-  material: Omit<LearningInput, "view" | "library"> & {
-    configs: ExperienceConfig[];
-    model: Omit<UserLlmConfig, "apiKey"> | null;
-  };
+  method: Method;
+  additive: boolean;
+  material: { library: ExperienceSnapshot; locale: "zh" | "en" };
   steps: Step[];
   summary: Partial<LearningSummary>;
   evidence: string[];
 }
-type Source = "platform" | "user";
-type Status = {
-  stage: string;
-  total: number;
-  attempt: number;
-  source: Source;
-  retryable: boolean;
-  summary: Partial<LearningSummary>;
-  steps: { seat: number; attempt: number; state: string; metrics: LearningTrace | null; busy: boolean }[];
-};
 
 function price(model: string, input: number, output: number) {
   try {
@@ -58,14 +49,18 @@ function price(model: string, input: number, output: number) {
 async function execute(
   owner: string,
   id: string,
+  runId: string,
   job: Job,
+  input: LearningInput,
+  replay: unknown,
+  model: Omit<UserLlmConfig, "apiKey"> | undefined,
   step: Step,
   key: string | undefined,
   deadlineAt: number,
 ) {
   const { seat, claim } = step,
     start = Date.now();
-  const input = { ...job.material, view: job.view, library: job.library };
+
   const metrics: LearningTrace & { sent?: boolean; model?: string; provider?: string } = {
     seat,
     latencyMs: 0,
@@ -73,24 +68,28 @@ async function execute(
   let state = "failed",
     result: unknown;
   try {
-    const config = job.material.configs[Math.max(seat, 0)]!;
+    const config = enabled;
     const reviews = job.steps.filter((s) => s.seat >= 0 && s.state === "ok").map((s) => s.result as Findings);
     const reviewer = seat >= 0 ? prepareReview(input, seat, config) : null;
     const messages =
-      reviewer?.messages ??
-      prepareCuration(
-        input,
-        reviews,
-        config,
-        reviews.length !== job.total || config.curator === "conservative",
-      );
-    const model = job.material.model;
+      job.method === "public"
+        ? preparePublicReview(input.locale, replay, config)
+        : (reviewer?.messages ??
+          prepareCuration(
+            input,
+            reviews,
+            config,
+            reviews.length !== job.total || config.curator === "conservative",
+          ));
+
     if (!!model !== !!key) throw new Error("SOURCE");
     const provider = model ? providerConfigFromUserConfig({ ...model, apiKey: key! }) : readProviderConfig();
     metrics.model = provider.model;
     metrics.provider = provider.provider;
     const settings: LlmProviderConfig = {
       ...provider,
+      // Learning sends never follow redirects to a different endpoint.
+      fetchFn: (url, init) => fetch(url, { ...init, redirect: "error" }),
       deadlineAt,
       timeoutMs: model ? 270000 : 54000,
       maxTokens: model ? provider.maxTokens : seat === -1 ? 4096 : 2048,
@@ -98,11 +97,18 @@ async function execute(
         Object.assign(metrics, { input, output, cost: price(provider.model, input, output) });
       },
     };
-    if (Date.now() >= deadlineAt) return;
-    if (!(await command(owner, "sent", { id, seat, claim }))) return;
+    if (!open() || Date.now() >= deadlineAt) return;
+    if (!(await command(owner, "manual_sent", { id, seat, claim, runId, limits: limits() }))) return;
     metrics.sent = true;
     const raw = extractJson(await callProvider(settings, messages));
     const parsed = reviewer ? reviewer.parse(raw) : planSchema.parse(raw);
+    if (
+      job.method === "public" &&
+      (!("operations" in parsed) ||
+        parsed.operations.length > 3 ||
+        parsed.operations.some((o) => o.op !== "ADD"))
+    )
+      throw new Error("INVALID_OUTPUT");
     const publishable = "analysis" in parsed ? [parsed.proposals, parsed.feedback] : parsed.operations;
     if (
       containsName(
@@ -128,24 +134,54 @@ async function execute(
       state = "unknown";
   }
   metrics.latencyMs = Date.now() - start;
-  await command(owner, "result", { id, claim, seat, state, result, metrics });
+  await command(owner, "manual_result", { id, runId, claim, seat, state, result, metrics });
 }
 
-// Each claim owns up to three independent seats or one curator. Successful results
-// are durable before application, so a failed database write costs no model call.
-export async function runBatch(owner: string, id: string, key?: string, deadlineAt = Date.now() + 270000) {
-  const job = await command<Job | null>(owner, "claim", { id, source: key ? "user" : "platform" });
+const open = () => process.env.EXPERIENCE_LEARNING_ENABLED !== "false";
+
+export async function runBatch(
+  owner: string,
+  id: string,
+  key?: string,
+  deadlineAt = Date.now() + 270000,
+  expected?: string,
+) {
+  if (!open()) return false;
+  const source = await loadSource(owner, id);
+  const { status, parsed, info, model } = source;
+  if (
+    !parsed ||
+    info.unavailable ||
+    !status?.confirmedAt ||
+    !status.method ||
+    (expected && expected !== status.runId) ||
+    !!key !== !!model
+  )
+    return false;
+  const runId = status.runId;
+  const job = await command<Job | null>(owner, "manual_claim", { id, runId, source: info.source });
   if (!job) return false;
+  const input = inputFor(parsed, job.method, job.material.library, job.material.locale);
   const claimed = job.steps.filter((s) => s.state === "claimed");
   if (claimed.length) {
-    await Promise.allSettled(claimed.map((s) => execute(owner, id, job, s, key, deadlineAt)));
+    await Promise.allSettled(
+      claimed.map((s) => execute(owner, id, runId, job, input, parsed.replay, model, s, key, deadlineAt)),
+    );
     return true;
   }
   const curator = job.steps.find((s) => s.seat === -1 && s.state === "ok");
   if (!curator) return false;
   const plan = planSchema.parse(curator.result);
-  const reviews = job.steps.filter((s) => s.seat >= 0 && s.state === "ok").map((s) => s.result as Findings);
-  const input = { ...job.material, view: job.view, library: job.library };
+  let reviews = job.steps.filter((s) => s.seat >= 0 && s.state === "ok").map((s) => s.result as Findings);
+  const partial = reviews.length < job.total;
+  if (job.method === "public" || job.additive) {
+    plan.operations = plan.operations.filter((o) => o.op === "ADD");
+    reviews =
+      job.method === "public"
+        ? [{ feedback: [], proposals: plan.operations.flatMap((o) => (o.op === "ADD" ? [o.value] : [])) }]
+        : reviews.map((r) => ({ feedback: [], proposals: r.proposals }));
+    input.decisions = [];
+  }
   for (let i = 0; i < 3; i++) {
     const current = await libraryRepository(owner).read();
     const change = applyLearning(
@@ -153,72 +189,155 @@ export async function runBatch(owner: string, id: string, key?: string, deadline
       input,
       reviews,
       plan,
-      reviews.length < job.total,
-      job.material.configs[0],
-      {
-        changes: job.summary.changes ?? [],
-        skipped: job.summary.skipped ?? [],
-        usageRecorded: job.summary.usageRecorded,
-      },
+      partial,
+      enabled,
+      { changes: [], skipped: [], ...job.summary },
       job.evidence,
     );
-    if ((await command(owner, "apply", { id, attempt: job.attempt, ...change })) !== false) break;
+    if ((await command(owner, "manual_apply", { id, runId, attempt: job.attempt, ...change })) !== false)
+      return false;
   }
-  return false;
+  // Only the database application remains. No model requests on contention.
+  return true;
 }
-export async function runPlatform(owner: string, id: string) {
+
+export async function runPlatform(owner: string, id: string, runId: string) {
   const end = Date.now() + 265000;
   for (let i = 0; i < 6 && end - Date.now() > 55000; i++)
-    if (!(await runBatch(owner, id, undefined, end))) break;
+    if (!(await runBatch(owner, id, undefined, end, runId))) break;
 }
-export function schedule(owner: string, id: string) {
+function schedule(owner: string, id: string, runId: string) {
   try {
     after(async () => {
-      await runPlatform(owner, id).catch(() => undefined);
+      await runPlatform(owner, id, runId).catch(() => undefined);
     });
   } catch {
-    /* No request lifecycle in headless callers. Cron will pick it up. */
+    /* Cron recovers confirmed work without a request lifecycle. */
   }
 }
 export async function runDue() {
-  const due = await command<{ user_id: string; session_id: string }[]>(null, "due");
-  await Promise.allSettled(due.map(({ user_id, session_id }) => runPlatform(user_id, session_id)));
+  const due = await command<{ user_id: string; session_id: string; run_id: string }[]>(null, "manual_due");
+  if (open()) await Promise.allSettled(due.map((j) => runPlatform(j.user_id, j.session_id, j.run_id)));
 }
+
+const selection = z.strictObject({
+  id: z.uuid(),
+  previous: z.uuid().nullable(),
+  method: z.enum(["public", "detailed"]),
+  again: z.boolean(),
+  source: z.enum(["platform", "user"]),
+});
+const start = z.strictObject({
+  requestId: z.uuid(),
+  confirm: z.literal(true),
+  locale: z.enum(["zh", "en"]),
+  items: z.array(selection).min(1).max(3),
+});
+function distinct(ids: string[]) {
+  if (ids.length > limits().batch || ids.length !== new Set(ids).size)
+    throw new ExperienceError("INVALID", 400);
+}
+
+export async function confirmLearning(owner: string, raw: unknown, retry = false) {
+  if (!open()) throw new ExperienceError("PAUSED", 503);
+  const body = start.parse(raw);
+  distinct(body.items.map((i) => i.id));
+  const items = await Promise.all(
+    body.items.map(async (item) => {
+      const { info, status, parsed } = await loadSource(owner, item.id);
+      if (
+        !parsed ||
+        info.unavailable ||
+        info.source !== item.source ||
+        (item.method === "detailed" && !parsed.detailed)
+      )
+        throw new ExperienceError("UNAVAILABLE");
+      if (retry && (!status?.retryable || status.method !== item.method))
+        throw new ExperienceError("CONFLICT");
+      const seats = item.method === "public" ? [] : parsed.seats;
+      const done = retry ? status!.steps.filter((s) => s.seat >= 0 && s.state === "ok").length : 0;
+      return { ...item, seats, calls: seats.length - done + 1, retry, locale: body.locale };
+    }),
+  );
+  const result = await command<string>(owner, "manual_start", {
+    requestId: body.requestId,
+    confirmed: true,
+    items,
+    limits: limits(),
+  });
+  if (result !== "OK" && result !== "DUPLICATE")
+    throw new ExperienceError(result, ["RATE", "BUDGET"].includes(result) ? 429 : 409);
+  const jobs = await Promise.all(
+    items.map(async ({ id, source }) => {
+      const status = await command<LearningStatus | null>(owner, "status", { id });
+      if (!status) throw new ExperienceError("MISSING", 404);
+      if (source === "platform" && result === "OK") schedule(owner, id, status.runId);
+      return { id, source, runId: status.runId };
+    }),
+  );
+  return { jobs, duplicate: result === "DUPLICATE" };
+}
+
+export function batchRoute(req: Request, operation: "preview" | "start") {
+  return experienceRoute(req, async (owner) => {
+    const raw = await req.json();
+    if (operation === "start") return confirmLearning(owner, raw);
+    const { ids } = z.strictObject({ ids: z.array(z.uuid()).min(1).max(3) }).parse(raw);
+    distinct(ids);
+    return {
+      games: await Promise.all(ids.map(async (id) => (await loadSource(owner, id)).info)),
+      remaining: await command<number>(owner, "remaining", { limits: limits() }),
+      enabled: open(),
+    };
+  });
+}
+
 export function learningRoute(req: Request, id: string, operation: "status" | "retry" | "continue") {
   return experienceRoute(req, async (owner) => {
     z.uuid().parse(id);
-    const status = await command<Status | null>(owner, "status", { id });
+    const { status, info, reports } = await loadSource(owner, id);
     if (operation === "status") {
-      if (!status) return null;
-      const entries = status.summary.changes?.length ? (await libraryRepository(owner).read()).entries : [];
+      const entries = status?.summary.changes?.length ? (await libraryRepository(owner).read()).entries : [];
       return {
         ...status,
-        steps: status.steps ?? [],
+        ...info,
+        reports,
+        enabled: open(),
+        steps: status?.steps ?? [],
         summary: {
-          ...status.summary,
-          changes: status.summary.changes?.map((c) => {
+          ...status?.summary,
+          changes: status?.summary.changes?.map((c) => {
             const e = entries.find((e) => e.id === c.id);
             return { ...c, current: e ? { version: e.version, locked: e.locked, mode: e.mode } : null };
           }),
         },
       };
     }
-    if (!status) throw new ExperienceError("MISSING", 404);
+    if (!open()) throw new ExperienceError("PAUSED", 503);
+    if (!status?.method || info.unavailable) throw new ExperienceError("MISSING", 404);
     const body = z
       .strictObject({
+        runId: z.uuid(),
         apiKey: z.string().trim().min(1).max(4096).optional(),
-        confirm: z.literal(true).optional(),
+        confirm: z.literal(true),
+        requestId: z.uuid().optional(),
       })
       .parse(await req.json());
-    if ((status.source === "user") !== !!body.apiKey) throw new ExperienceError("SOURCE", 400);
+    if (body.runId !== status.runId || (status.source === "user") !== !!body.apiKey)
+      throw new ExperienceError("SOURCE", 400);
     if (operation === "retry") {
-      if (!body.confirm || !status.retryable || !(await command(owner, "retry", { id })))
-        throw new ExperienceError("CONFLICT");
-      if (!body.apiKey) {
-        schedule(owner, id);
-        return { more: false };
-      }
+      await confirmLearning(
+        owner,
+        {
+          requestId: body.requestId,
+          confirm: true,
+          locale: "en",
+          items: [{ id, source: status.source, method: status.method, previous: status.runId, again: false }],
+        },
+        true,
+      );
+      if (!body.apiKey) return { more: false };
     } else if (!body.apiKey) throw new ExperienceError("SOURCE", 400);
-    return { more: await runBatch(owner, id, body.apiKey) };
+    return { more: await runBatch(owner, id, body.apiKey, undefined, status.runId) };
   });
 }

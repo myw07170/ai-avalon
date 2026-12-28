@@ -98,7 +98,7 @@ Use:
 
 Authenticated Vercel production builds run [a database check](../scripts/check-deployment.mjs)
 before Next.js builds the application. It verifies the server key, the presence of
-`EXPERIENCE_CRON_SECRET`, read access to the v5 game and experience RPCs, and access
+`EXPERIENCE_CRON_SECRET`, manual learning protocol v2, read access to the v5 game and experience RPCs, and access
 to the frozen snapshot table. The probe uses a random UUID and never starts a session.
 Keep Vercel system environment variables enabled and use the package build command.
 Local and preview builds skip the production check. Verify the scheduler separately
@@ -118,7 +118,7 @@ Each release commit selects **one Harness version for all new web games** in
 [production.ts](../src/lib/ai/harness/production.ts). The current selection is
 `reflective-experience-v1`. All AI seats use Persona, Perspective, `hybrid` public
 history and `reflective_hybrid` private memory with `social_v1` reflection.
-Authenticated remote games also use and learn from account experience.
+Authenticated remote games use frozen account experience. Only explicitly confirmed learning runs generate strategies.
 Existing games resume with their saved history, memory and experience settings.
 The selection applies at game creation. The AI endpoint continues to validate
 requests against its schema without enforcing a release ID.
@@ -222,11 +222,35 @@ References: [QwenCloud thinking](https://docs.qwencloud.com/developer-guides/tex
 
 ## Experience
 
-1. Apply [the Experience migration](../supabase/migrations/20261225010000_experience.sql) after all earlier migrations. It wraps the existing game RPC. Keep v5 readers in any rollback. Older games continue without learning.
-2. Set a dedicated random server-only `EXPERIENCE_CRON_SECRET`. Optionally set `EXPERIENCE_PRICES_USD` to a JSON object keyed by model ID, with numeric input and output USD per million tokens. Missing provider usage or missing rates mean unknown cost.
-3. Enable pg_cron and pg_net. In [Supabase Vault](https://supabase.com/docs/guides/functions/schedule-functions) set `avalon_base_url` to the HTTPS deployment origin and `avalon_experience_cron_secret` to the same dedicated secret. Run [the scheduler SQL](../supabase/experience-cron.sql) separately. Each minute it checks for platform work or expired temporary material. The internal POST returns 202 and schedules bounded work. Never use a Supabase admin key as the scheduler secret.
-4. Verify unauthorized POST returns 403, inspect cron.job_run_details and check that unfinished platform games are picked up after the browser closes. Monitor unknown calls, failed steps, aged pending tasks and temporary data older than seven days. The cleanup task must remain enabled for BYOK deployments too.
-5. Test both new and resumed games in an isolated preview before enabling the release. To roll back new games, omit experience from the release preset and retain the v5 readers, worker and migration until existing games finish. To pause platform scheduling during an incident, disable the Cron job and the immediate worker together. Explicit retries may incur additional provider charges.
+### Manual learning upgrade
+
+Use the [original Experience migration](../supabase/migrations/20261225010000_experience.sql) followed by the [manual learning migration](../supabase/migrations/20261228010000_manual_experience_learning.sql). Leave applied migrations unchanged. The new migration replaces the settlement wrapper and learning RPC, retains v4/v5 readers, and adds server-only sources, reports, independent platform usage and confirmation records. It does not change credits, active game charges or Watcha orders.
+
+1. Rehearse on an isolated database with the local simulated Provider. Back up the database and record library, active session, completed report and pending step counts. Check the backfill duration and schedule a maintenance window for the migration locks.
+2. Pause the existing `avalon-experience` job. Temporarily block new requests to the internal runner and legacy learning mutations, and pause game finish submissions during the cutover. Drain existing application workers, including previous deployment URLs. Wait at least one 310-second claim lease and check outstanding sent steps. Pausing Cron alone cannot disable old immediate workers.
+3. Apply the new migration in one transaction. Settlement now registers data only. Old claim/send/apply/retry commands fail closed. Unsent legacy tasks are unlearned. Previously sent steps can record their own late result within the original lease, otherwise they become unknown. No legacy request can authorize a new call. Existing completed reports and strategies remain. Never requeue unknown calls automatically.
+4. Verify `experience_command` with operation `version` returns 2 under service role. Deploy the matching application with learning initially disabled. Verify authentication, settlement and existing library access before resuming game finishes. Keep Supabase secrets on the server.
+5. Enable pg_cron and pg_net. Keep a dedicated random `EXPERIENCE_CRON_SECRET` matching Vault secret `avalon_experience_cron_secret`. Verify `avalon_base_url` points to the new HTTPS deployment. Reapply [the revised scheduler SQL](../supabase/experience-cron.sql) separately and ensure exactly one named job runs every minute. It wakes the authenticated internal runner for confirmed platform jobs, stale sends and cleanup. Keep cleanup enabled even for BYOK-only deployments. A Supabase admin key must never be the runner secret.
+6. Verify the checks below in an isolated preview. Enable manual learning on the new deployment and monitor successful confirmations, sent/unknown steps, daily usage, stale reservations, aged queues and expired materials. Updating Vercel variables requires a new deployment.
+
+### Server-only settings
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `EXPERIENCE_LEARNING_ENABLED` | true | Set to false to block new confirmations and model sends while allowing cleanup and reads |
+| `EXPERIENCE_PLATFORM_DAILY_USER_CALLS` | 30 | UTC daily platform calls per account |
+| `EXPERIENCE_PLATFORM_DAILY_GLOBAL_CALLS` | 1000 | UTC daily platform calls across accounts |
+| `EXPERIENCE_MAX_BATCH_GAMES` | 3 | Maximum selection, 1 through 3 |
+| `EXPERIENCE_PRICES_USD` | unset | Optional JSON by model ID with input and output USD per million tokens |
+
+The daily limits may be zero. Confirmations reserve the maximum call count. Sending consumes the reservation even when the result is unknown. Expired or cancelled work releases unused capacity. At UTC rollover the remaining reservation must fit the new day. Actual Token counts and costs are shown only if available. There is no game balance requirement. Original BYOK provider, model and safe endpoint must be verifiable. API keys are supplied per foreground request and never stored. Missing legacy model metadata disables learning for that game.
+
+### Pre-release verification and rollback
+
+- With a simulated Provider, finish a new and a resumed game. Verify full review persistence and zero learning calls after reload, sign-in, history, library visits and two scheduler ticks. Verify no active task before confirmation. Unauthorized internal POST must return 403.
+- Preview, cancel, then confirm a platform batch. Close the page and verify completion via Cron. Detailed learning uses one call per AI plus curation, public learning uses a single add-only call. Confirm a BYOK game and test interruption and explicit key re-entry. Check the same game and account across two users for isolation.
+- Compare `user_credits.games_remaining`, session count, `game_sessions.ai_calls_used`, paid-start records and Watcha balances before and after learning. Check independent usage and no sends on denied budgets. Verify deletion cancels jobs and removes reports, while existing strategies remain. Confirm temporary data cleanup after seven days.
+- To roll back, disable learning and pause the scheduler, drain active workers, and keep the new database protections. Restore a compatible application retaining v4/v5 readers and the manual dispatch boundary. Do not restore the automatic settlement function, revert the data migration, or reset the library. Restore the cleanup schedule on a compatible runner, inspect unknown requests and verify zero implicit calls before re-enabling learning.
 
 ## Manual Acceptance
 

@@ -2,11 +2,14 @@ import { applyLearning } from "./apply";
 import {
   prepareReview,
   prepareCuration,
-  planSchema,
+  LearningOutputError,
+  parsePlanOutput,
+  recordRejection,
   type ExperienceReviewer,
   type ExperienceCurator,
   type LearningHooks,
   type LearningInput,
+  type LearningTrace,
   type Review,
 } from "./learning";
 import { enabled, type ExperienceConfig, type ExperienceRepository } from "./model";
@@ -30,25 +33,31 @@ export async function learnExperience(
   const cfg = options.config ?? enabled;
   if (!cfg.learn) return { status: "disabled" as const };
   const ai = input.view.players.filter((p) => !p.isHuman);
-  async function observe<T>(seat: number, fn: () => Promise<T>) {
+  async function observe<T>(seat: number, fn: (trace: LearningTrace) => Promise<T>) {
     const start = performance.now();
-    let error: string | undefined;
+    const trace: LearningTrace = { seat, latencyMs: 0 };
     try {
-      return await fn();
-    } catch {
-      error = "LEARNING_FAILED";
+      return await fn(trace);
+    } catch (error) {
+      if (error instanceof LearningOutputError) {
+        trace.issue = error.issue;
+        trace.error = error.issue.code;
+      } else trace.error = "LEARNING_FAILED";
       return undefined;
     } finally {
-      options.hooks?.onExperienceLearningTrace?.({ seat, latencyMs: performance.now() - start, error });
+      trace.latencyMs = performance.now() - start;
+      options.hooks?.onExperienceLearningTrace?.(trace);
     }
   }
   const reviews: Review[] = [];
   for (let offset = 0; offset < ai.length; offset += 3) {
     const group = await Promise.all(
       ai.slice(offset, offset + 3).map((p) =>
-        observe(p.id, async () => {
+        observe(p.id, async (trace) => {
           const request = prepareReview(input, p.id, cfg);
-          return request.parse(await options.reviewer(request.messages));
+          return request.parse(await options.reviewer(request.messages), {
+            onReject: (issue) => recordRejection(trace, issue),
+          });
         }),
       ),
     );
@@ -57,8 +66,9 @@ export async function learnExperience(
   if (!reviews.length) return { status: "failed" as const };
   const partial = reviews.length !== ai.length;
   const plan = await observe(-1, async () =>
-    planSchema.parse(
+    parsePlanOutput(
       await options.curator(prepareCuration(input, reviews, cfg, partial || cfg.curator === "conservative")),
+      false,
     ),
   );
   if (!plan) return { status: "failed" as const };

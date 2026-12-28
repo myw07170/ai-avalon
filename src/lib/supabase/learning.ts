@@ -12,10 +12,13 @@ import { AiError } from "../ai/errors";
 import type { UserLlmConfig } from "../ai/user-config";
 import { applyLearning, type LearningSummary } from "../ai/harness/experience/apply";
 import {
+  LearningOutputError,
+  parsePlanOutput,
   planSchema,
   prepareCuration,
   prepareReview,
   preparePublicReview,
+  recordRejection,
   type LearningInput,
   type LearningTrace,
   type Findings,
@@ -101,35 +104,32 @@ async function execute(
     if (!(await command(owner, "manual_sent", { id, seat, claim, runId, limits: limits() }))) return;
     metrics.sent = true;
     const raw = extractJson(await callProvider(settings, messages));
-    const parsed = reviewer ? reviewer.parse(raw) : planSchema.parse(raw);
-    if (
-      job.method === "public" &&
-      (!("operations" in parsed) ||
-        parsed.operations.length > 3 ||
-        parsed.operations.some((o) => o.op !== "ADD"))
-    )
-      throw new Error("INVALID_OUTPUT");
-    const publishable = "analysis" in parsed ? [parsed.proposals, parsed.feedback] : parsed.operations;
-    if (
-      containsName(
-        publishable,
-        input.view.players.map((p) => p.name),
-      ) ||
-      input.view.speeches.some(
-        (s) => s.content.length >= 20 && JSON.stringify(publishable).includes(s.content),
-      )
-    )
-      throw new Error("PERSONAL");
-    // The model's private analysis is never needed for consolidation or retry.
-    result = "analysis" in parsed ? { feedback: parsed.feedback, proposals: parsed.proposals } : parsed;
+    if (raw === undefined) throw new LearningOutputError({ code: "INVALID_JSON", path: "$" });
+    const names = input.view.players.map((p) => p.name);
+    const isPrivate = (text: string) =>
+      containsName(text, names) ||
+      input.view.speeches.some((s) => s.content.length >= 20 && text.includes(s.content));
+    if (reviewer) {
+      const { feedback, proposals } = reviewer.parse(raw, {
+        isPrivate,
+        onReject: (issue) => recordRejection(metrics, issue),
+      });
+      result = { feedback, proposals };
+    } else {
+      result = parsePlanOutput(raw, job.method === "public", isPrivate);
+    }
     state = "ok";
   } catch (e) {
-    metrics.error =
-      e instanceof AiError
-        ? e.code
-        : e instanceof Error && e.message === "CONTEXT_LIMIT"
-          ? "CONTEXT_LIMIT"
-          : "INVALID_OUTPUT";
+    if (e instanceof LearningOutputError) {
+      metrics.issue = e.issue;
+      metrics.error = e.issue.code;
+    } else if (e instanceof AiError) {
+      metrics.error = e.code;
+      const status = e.context?.status;
+      if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status < 600)
+        metrics.httpStatus = status;
+    } else if (e instanceof Error && e.message === "CONTEXT_LIMIT") metrics.error = "CONTEXT_LIMIT";
+    else metrics.error = "LEARNING_INTERNAL";
     if (metrics.sent && (metrics.error === "PROVIDER_TIMEOUT" || metrics.error === "PROVIDER_UNAVAILABLE"))
       state = "unknown";
   }

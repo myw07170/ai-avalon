@@ -49,6 +49,12 @@ export function LearningPanel({ id }: { id: string }) {
       case "PAUSED":
       case "RATE":
       case "INVALID_OUTPUT":
+      case "INVALID_JSON":
+      case "INVALID_FORMAT":
+      case "INVALID_ENUM":
+      case "INVALID_SCOPE":
+      case "PRIVACY":
+      case "LEARNING_INTERNAL":
       case "CONTEXT_LIMIT":
       case "PROVIDER_TIMEOUT":
       case "PROVIDER_REJECTED":
@@ -61,6 +67,25 @@ export function LearningPanel({ id }: { id: string }) {
       default:
         return m.error;
     }
+  }
+  function diagnostics(run: Report) {
+    return run.steps?.map(({ seat, attempt, metrics }) => {
+      const code = metrics?.error ?? metrics?.issue?.code;
+      if (!code) return null;
+      const step = seat >= 0 ? "AI " + (seat + 1) : run.method === "public" ? m.public : m.curationStep;
+      return (
+        <p key={seat + "-" + attempt} className="break-words text-muted">
+          {run.attempt > 0 && (attempt ? m.secondPass : m.firstPass) + " · "}
+          {step} · {metrics?.error && m.failedStep + " · "}
+          {!!metrics?.rejected && m.rejectedFindings(metrics.rejected) + " · "}
+          {explain(code)}
+          {metrics?.httpStatus && " · HTTP " + metrics.httpStatus}
+          {metrics?.issue && metrics.issue.path !== "$" && (
+            <code className="ml-2 break-all text-xs">{metrics.issue.path}</code>
+          )}
+        </p>
+      );
+    });
   }
   const [report, setReport] = useState<Report | null>();
   const [error, setError] = useState(false);
@@ -202,13 +227,7 @@ export function LearningPanel({ id }: { id: string }) {
         />
       )}
       {wait && <p>{m.pendingKey}</p>}
-      {report.steps
-        .filter((s) => s.metrics?.error)
-        .map((s) => (
-          <p key={s.seat + "-" + s.attempt} className="text-muted">
-            {m.failedStep} · {s.seat < 0 ? m.learning : "AI " + (s.seat + 1)} · {explain(s.metrics!.error!)}
-          </p>
-        ))}
+      {diagnostics(report)}
       {report.summary.counterexamples?.map((c) => (
         <p key={c.id}>
           {m.counter} · {c.title} · {c.reason}
@@ -224,6 +243,7 @@ export function LearningPanel({ id }: { id: string }) {
               <p>
                 {m[old.stage]} · {old.method && m[old.method]}
               </p>
+              {diagnostics(old)}
               {old.summary.changes?.map((c, i) => (
                 <p key={i}>
                   {m[c.op]} · {c.title} · {c.reason}

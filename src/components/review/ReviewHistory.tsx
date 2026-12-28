@@ -8,10 +8,12 @@ import { useLocale, useMessages } from "@/i18n/useMessages";
 import { GAME_REVIEWS_CHANGED_EVENT } from "@/lib/credits/events";
 import type { ReviewSummary } from "@/lib/reviews";
 import { cn } from "@/lib/utils";
+import { ManualLearning } from "./ManualLearning";
 import { describeHistoryItem } from "./history-model";
 
 export function ReviewHistory() {
-  const { history } = useMessages();
+  const { history, experience:m } = useMessages();
+  const [checked,setChecked] = useState<string[]>([]);
   const [reviews, setReviews] = useState<ReviewSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -50,6 +52,14 @@ export function ReviewHistory() {
     };
   }, [attempt]);
 
+  const maxBatch = reviews?.[0]?.learning?.maxBatch ?? 3;
+  const pending = reviews?.some(r => ["queued","reviewing","curating"].includes(r.learning?.stage ?? ""));
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setInterval(() => setAttempt(n => n + 1), 6000);
+    return () => clearInterval(timer);
+  },[pending]);
+
   async function deleteReview() {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
@@ -58,6 +68,7 @@ export function ReviewHistory() {
       const response = await fetch(`/api/game-sessions/${deleteTarget.id}/review`, { method: "DELETE" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       setReviews(list => list?.filter(review => review.id !== deleteTarget.id) ?? null);
+      setChecked(ids => ids.filter(id => id !== deleteTarget.id));
       setDeleteTarget(null);
       window.dispatchEvent(new Event(GAME_REVIEWS_CHANGED_EVENT));
     } catch (error) {
@@ -87,10 +98,17 @@ export function ReviewHistory() {
       {reviews?.length === 0 && !failed && (
         <p className="ui-panel px-5 py-12 text-center text-sm text-muted">{history.empty}</p>
       )}
+      {reviews && reviews.length > 0 && <div className="mb-4 flex flex-wrap items-center gap-3">
+        <ManualLearning ids={checked} label={m.learnSelected+" · "+checked.length}
+          disabled={deleting || checked.length > maxBatch} onChange={() => setChecked([])}/>
+        <span className="text-sm text-muted">{m.manualLimit(maxBatch)}</span>
+      </div>}
       {reviews && reviews.length > 0 && (
         <ol className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 sm:gap-5">
           {reviews.map(review => (
             <ReviewCard key={review.id} review={review} disabled={deleting}
+              checked={checked.includes(review.id)} full={checked.length >= maxBatch}
+              toggle={() => setChecked(ids => ids.includes(review.id) ? ids.filter(id => id !== review.id) : [...ids,review.id])}
               onDelete={() => setDeleteTarget(review)} />
           ))}
         </ol>
@@ -107,7 +125,8 @@ export function ReviewHistory() {
   );
 }
 
-function ReviewCard({ review, disabled, onDelete }: {
+function ReviewCard({ review, disabled, onDelete, checked, full, toggle }: {
+  checked: boolean; full: boolean; toggle: () => void;
   review: ReviewSummary;
   disabled: boolean;
   onDelete: () => void;
@@ -115,10 +134,12 @@ function ReviewCard({ review, disabled, onDelete }: {
   const msg = useMessages();
   const locale = useLocale();
   const brief = describeHistoryItem(review, msg, locale);
+  const m = msg.experience, info = review.learning;
+  const stage = info?.stage ?? "unavailable";
   return (
     <li className="relative min-w-0">
       <Link href={`/reviews/${review.id}`} aria-label={brief.ariaLabel}
-        className="ui-panel block h-full p-5 transition-colors hover:border-brass focus-visible:border-brass">
+        className="ui-panel block p-5 transition-colors hover:border-brass focus-visible:border-brass">
         <h2 className={cn("flex items-center gap-2 pr-9 font-display text-xl",
           review.winner === "GOOD" ? "text-loyal" : "text-mordred")}>
           <Trophy className="size-5 shrink-0" aria-hidden />
@@ -134,6 +155,14 @@ function ReviewCard({ review, disabled, onDelete }: {
           <span>{brief.meta}</span>
         </div>
       </Link>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-2 text-sm">
+        <span className="text-muted">{m[stage]} {info?.unavailable && " · "+m[info.unavailable]}</span>
+        {stage === "unlearned" && !info?.unavailable && <label className="flex min-h-10 cursor-pointer items-center gap-2">
+          <input type="checkbox" className="size-4 accent-brass" checked={checked} onChange={toggle}
+            disabled={disabled || (full && !checked)} aria-label={m.choose+" "+brief.title}/>
+          {m.choose}
+        </label>}
+      </div>
       <button type="button" disabled={disabled} onClick={onDelete}
         aria-label={msg.history.deleteAria(brief.title)} title={msg.history.delete}
         className="absolute top-2.5 right-2 grid size-11 place-items-center bg-transparent text-muted transition-colors hover:bg-ink hover:text-mordred">

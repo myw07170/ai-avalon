@@ -131,12 +131,7 @@ export async function finishActiveGame(userId: string, raw: unknown) {
   const review = createSavedReviewSnapshot({ view, decisions: snapshot.decisions, avatarSeed: snapshot.avatarSeed,
     reflection: projectReflection(view, snapshot.decisions, snapshot.checkpoint.memory) });
   if (!review) throw new ActiveGameError("INVALID_SAVE", 400);
-  const result=await databaseCommand<{learningId?:string;learningUnavailable?:boolean}>(userId,"finish",{...handle,review});
-  if(result?.learningId && !snapshot.model){
-    try { (await import("./learning")).schedule(userId,result.learningId); }
-    catch { /* The durable job remains runnable by Cron. */ }
-  }
-  return result;
+  return databaseCommand(userId, "finish", { ...handle, review });
 }
 
 /** Active sessions require the current writer even if an old client omits the header. */

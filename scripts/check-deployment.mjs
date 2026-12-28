@@ -16,7 +16,7 @@ export async function checkDeployment(env) {
   const signal = AbortSignal.timeout(15000);
   const probe = { p_user_id: randomUUID(), p_operation: "read", p_payload: {} };
   function incompatible(name) {
-    throw new Error(`Supabase check failed for ${name}. Verify access and 20261225010000_experience.sql before deploying.`);
+    throw new Error(`Supabase check failed for ${name}. Verify access and 20261225010000_experience.sql and 20261228010000_manual_experience_learning.sql before deploying.`);
   }
 
   // The v5 migration renames the original RPC to active_game_base. The old
@@ -29,6 +29,8 @@ export async function checkDeployment(env) {
       incompatible(name);
     }
   }
+  const version = await db.rpc("experience_command", { ...probe, p_operation: "version" }).abortSignal(signal);
+  if (version.error || version.data !== 2) incompatible("manual learning");
   const { error } = await db.from("experience_game_snapshots")
     .select("library", { head: true }).eq("user_id", probe.p_user_id).abortSignal(signal);
   if (error) incompatible("experience_game_snapshots");

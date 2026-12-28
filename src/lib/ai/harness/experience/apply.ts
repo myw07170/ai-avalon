@@ -22,6 +22,7 @@ export interface LearningSummary {
   changes: Change[];
   skipped: string[];
   usageRecorded?: boolean;
+  counterexamples?: { id: string; title: string; reason: string }[];
 }
 
 export function applyLearning(
@@ -88,6 +89,9 @@ export function applyLearning(
       reason: result === "UNKNOWN" ? "" : facts.find((f) => f.verdict === result)!.reason,
     });
     e.feedback = e.feedback.slice(0, 12);
+    if (result === "COUNTEREXAMPLE") {
+      (summary.counterexamples ??= []).push({ id: e.id, title: e.title, reason: e.feedback[0]!.reason });
+    }
     evidence.add(e.id);
     observed.set(e.id, result === "SUPPORTED" ? 1 : result === "COUNTEREXAMPLE" ? -1 : 0);
   }

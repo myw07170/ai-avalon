@@ -45,7 +45,8 @@ export const planSchema = z.strictObject({
 });
 export type Plan = z.infer<typeof planSchema>;
 export type LearningInput = {
-  view: AnyView;
+  view: Pick<AnyView, "phase" | "players" | "missionConfigs" | "roleComposition" |
+    "maxRejects" | "speeches" | "proposalHistory" | "missionHistory" | "reveal" | "goodScore" | "evilScore">;
   library: ExperienceSnapshot;
   decisions: DecisionRecord[];
   memory?: MemoryCheckpoint;
@@ -210,4 +211,13 @@ export function prepareCuration(
     }
   }
   return messages(locale, instruction, data, cfg.curatorBudget);
+}
+
+/** A public review never receives the library, a player view, or individual mission cards. */
+export function preparePublicReview(locale: LearningInput["locale"], replay: unknown, cfg: ExperienceConfig) {
+  const instruction = (locale === "zh"
+    ? "仅基于已结算的公开事件提炼可迁移的有条件策略。区分事后揭晓和当时的证据，不推断私人动机、任务票来源或经验采纳。允许无新增。"
+    : "Learn conditional strategies from settled public events only. Separate hindsight from evidence at the time. Never infer motives, individual mission cards or prior hints. Abstain when uncertain.") +
+    ' Return {operations:[{op:"ADD",value:Strategy,reason:string}]} with 0–3 items and reasons up to 160 characters.';
+  return messages(locale, instruction, { publicReplay: replay }, cfg.reviewBudget);
 }

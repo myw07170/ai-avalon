@@ -279,27 +279,14 @@ export const restartGameAtom = atom(null, async (get, set) => {
   else { set(resetGameAtom); await set(refreshRecoveryAtom); }
 });
 
-async function continueLearning(id:string,apiKey:string) {
-  // One bounded batch per request. The key never enters a durable queue.
-  try {
-    for(let i=0;i<10;i++) {
-      const response=await fetch("/api/game-sessions/"+id+"/learning/continue",{
-        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({apiKey}),
-      });
-      if(!response.ok || !(await response.json()).more) break;
-    }
-  } catch { /* The review panel offers continuation. */ }
-}
 export const retryFinishAtom = atom(null, async (get, set) => {
   const persistence = get(persistenceAtom);
   if (!persistence?.envelope || get(gameStateAtom)?.phase !== "GAME_OVER") return;
   try {
-    const id = get(gameSessionIdAtom), model = get(gameUserLlmConfigAtom);
-    const learn = get(checkpointAtom)?.experience?.configs.some(c=>c.learn);
+    const id = get(gameSessionIdAtom);
     await persistence.finish();
-    if (id && learn && get(persistenceAtom) === persistence && get(gameSessionIdAtom)===id) {
-      set(learningSessionAtom,id);
-      if (model) void continueLearning(id,model.apiKey);
+    if (id && get(persistenceAtom) === persistence && get(gameSessionIdAtom) === id) {
+      set(learningSessionAtom, id);
     }
     if (get(persistenceAtom) !== persistence) return;
     set(recoveryErrorCodeAtom, null);

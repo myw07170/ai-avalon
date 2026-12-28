@@ -6,7 +6,7 @@ import { isSavedReviewSnapshot } from "../reviews";
 import { safeModelSettings, userLlmConfigSchema, type UserLlmConfig } from "../ai/user-config";
 import { traceSchema } from "../ai/harness/experience/selection";
 import { category, enabled, type ExperienceSnapshot } from "../ai/harness/experience/model";
-import { preparePublicReview, type LearningInput } from "../ai/harness/experience/learning";
+import { preparePublicReview, type LearningInput, type LearningTrace } from "../ai/harness/experience/learning";
 import { command, ExperienceError } from "./experience";
 
 const seat = z.int().min(0).max(8);
@@ -82,7 +82,7 @@ export type LearningStatus = {
   source: Source;
   method: Method | null;
   retryable: boolean;
-  steps: { seat: number; state: string; busy: boolean; metrics?: { error?: string } }[];
+  steps: { seat: number; state: string; busy: boolean; metrics?: Partial<LearningTrace> }[];
   summary: Partial<import("../ai/harness/experience/apply").LearningSummary>;
 };
 

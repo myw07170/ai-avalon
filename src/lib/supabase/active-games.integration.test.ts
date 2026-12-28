@@ -134,8 +134,9 @@ const tactic: Strategy = {
   actions: ["SPEECH"],
   tags: [],
 };
-async function play(seed: number, onEntry?: (e: Entry | undefined, role: string) => void, source: "user" | "platform" = "user") {
-  const initial = savedGame(seed);
+async function play(seed: number, onEntry?: (e: Entry | undefined, role: string) => void, source: "user" | "platform" = "user", humanSeat: number | null = null) {
+  const initial = savedGame(seed, humanSeat);
+  if (humanSeat !== null) initial.locale = "zh";
   for (const p of initial.checkpoint.state.players)
     if (p.persona) p.persona.name = "persona-" + seed + "-" + p.id;
   initial.aiMode = "remote";
@@ -162,7 +163,8 @@ async function play(seed: number, onEntry?: (e: Entry | undefined, role: string)
     checkpoint: snapshot.checkpoint,
     experienceSnapshot: library,
     rng,
-    locale: "en",
+    locale: initial.locale,
+    onHumanAction: async ({ legalActions }) => legalActions[0]!,
     client: {
       async decide(req) {
         if (!tested) {
@@ -220,6 +222,105 @@ async function manual(id: string, retry = false, method = "detailed", again = fa
   },retry);
   return response.jobs[0]!.runId;
 }
+it("diagnoses a four-seat failure and learns only safe findings after explicit retry", async () => {
+  await db.query("update public.user_credits set games_remaining=1 where user_id=$1", [user]);
+  vi.stubEnv("LLM_PROVIDER", "qwen");
+  vi.stubEnv("LLM_MODEL", "auto");
+  vi.stubEnv("LLM_BASE_URL", "https://offline.invalid");
+  vi.stubEnv("LLM_API_KEY", "offline-only");
+  vi.stubEnv("EXPERIENCE_PLATFORM_DAILY_USER_CALLS", "9");
+  const valid = { ...tactic, category: "GENERAL" };
+  const invalid = { ...valid, tags: ["private-tag"] };
+  const privateText = { ...valid, content: "林默提出的队伍" };
+  const review = { analysis: "private-analysis", feedback: [], proposals: [] };
+  let retry = false;
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const { messages } = JSON.parse(String(init.body));
+    const data = JSON.parse(messages[1].content);
+    const respond = (raw: unknown) => Response.json({
+      choices: [{ message: { content: typeof raw === "string" ? raw : JSON.stringify(raw) } }],
+    });
+    if (data.findings) {
+      expect(data.findings).toHaveLength(4);
+      expect(JSON.stringify(data)).not.toMatch(/private-|林默/);
+      return respond({ operations: [{ op: "ADD", value: valid, reason: "Public evidence" }] });
+    }
+    expect(messages[0].content).toContain('必须返回 "feedback":[]');
+    if (retry) return respond({ ...review, proposals: [invalid, valid, privateText] });
+    switch (data.seat) {
+      case 0: return respond('{"analysis":"private-truncated');
+      case 2: return respond({ ...review, proposals: [invalid] });
+      case 3: return respond({ ...review, proposals: [privateText] });
+      default: return respond({ ...review, feedback: [{ id: crypto.randomUUID(), verdict: "UNKNOWN", reason: "Unknown" }] });
+    }
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const id = await play(42, undefined, "platform", 1);
+    await manual(id);
+    await runDue();
+    await runDue();
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    const status = async () => (await learningRoute(request("GET"), id, "status")).json();
+    const failed = await status();
+    expect(failed).toMatchObject({ stage: "failed", retryable: true, total: 4 });
+    expect(failed.steps.slice(1)).toMatchObject([
+      { seat: 0, metrics: { error: "INVALID_JSON", issue: { path: "$" } } },
+      { seat: 2, metrics: { error: "INVALID_ENUM", rejected: 1, issue: { path: "$.proposals[0].tags[0]" } } },
+      { seat: 3, metrics: { error: "PRIVACY", issue: { path: "$.proposals[0].content" } } },
+      { seat: 4, metrics: { error: "INVALID_SCOPE", issue: { path: "$.feedback[0].id" } } },
+    ]);
+    expect(JSON.stringify(failed)).not.toMatch(/private-|林默/);
+    retry = true;
+    await manual(id, true);
+    await runDue();
+    const complete = await status();
+    expect(complete).toMatchObject({ stage: "complete", retryable: false });
+    expect(complete.steps.slice(-4)).toMatchObject(Array(4).fill({
+      state: "ok", metrics: { rejected: 2, issue: { code: "INVALID_ENUM", path: "$.proposals[0].tags[0]" } },
+    }));
+    expect(JSON.stringify(complete)).not.toMatch(/private-|林默/);
+    expect((await libraryRepository(user).read()).entries).toMatchObject([valid]);
+    await expect(manual(id, true)).rejects.toThrow("CONFLICT");
+    await expect(manual(id, false, "detailed", true)).rejects.toThrow("BUDGET");
+    expect(fetcher).toHaveBeenCalledTimes(9);
+    vi.stubEnv("EXPERIENCE_PLATFORM_DAILY_USER_CALLS", "14");
+    await manual(id, false, "detailed", true);
+    await runDue();
+    expect(fetcher).toHaveBeenCalledTimes(14);
+    expect((await status()).reports).toHaveLength(1);
+    expect((await libraryRepository(user).read()).entries).toMatchObject([valid]);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+}, 30000);
+it("separates provider refusals from malformed fields without storing provider text", async () => {
+  const id = await play(54);
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const { seat } = JSON.parse(JSON.parse(String(init.body)).messages[1].content);
+    if (seat === 0) return Response.json({ error: { message: "private-response" } }, { status: 403 });
+    const content = JSON.stringify({ analysis: "private-analysis", proposals: [], feedback: "private-value" });
+    return Response.json({ choices: [{ message: { content } }] });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    await manual(id);
+    for (let i = 0; i < 5; i++) await runBatch(user, id, "offline-only");
+    const { status } = await loadSource(user, id);
+    expect(status?.stage).toBe("failed");
+    expect(status?.steps.find((s) => s.seat === 0)?.metrics).toMatchObject({
+      error: "PROVIDER_REJECTED", httpStatus: 403,
+    });
+    expect(status?.steps.find((s) => s.seat === 1)?.metrics).toMatchObject({
+      error: "INVALID_FORMAT", issue: { path: "$.feedback" },
+    });
+    expect(JSON.stringify(status)).not.toContain("private-");
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 20000);
 it("starts a production v5 game once and runs platform learning without charging again", async () => {
   await db.query("update public.user_credits set games_remaining=1 where user_id=$1", [user]);
   const fetcher = vi.fn(async (_url: string, init: RequestInit) => {

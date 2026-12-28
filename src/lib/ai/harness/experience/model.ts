@@ -70,13 +70,14 @@ export const safeText = (limit: number) =>
     .string()
     .max(limit * 2)
     .trim()
+    .refine((s) => chars(s) <= limit)
     .refine(
       (s) =>
-        chars(s) <= limit &&
         !unsafe.test(s.normalize("NFKC")) &&
         !/\b[\w.+-]+@[\w-]+\.[\w.-]+|\b[0-9a-f]{8}-[0-9a-f]{4}-|\b(?:user|assistant|system)\s*:|(?:输出|返回).{0,8}JSON/iu.test(
           s,
         ),
+      { params: { privacy: true } },
     );
 export const strategy = z.strictObject({
   category,

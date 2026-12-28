@@ -368,18 +368,25 @@ describe("validated learning", () => {
     const first = prepareReview(input, 0, enabled);
     expect(JSON.stringify(first.messages)).toContain("private-0");
     expect(JSON.stringify(first.messages)).not.toContain("private-1");
+    const sample = first.messages[0]!.content.split("\n").find((line) => line.startsWith('{"analysis"'));
+    expect(first.parse(JSON.parse(sample!)).feedback).toMatchObject([{ id: e.id }]);
     expect(() =>
       first.parse({ ...review, feedback: [{ id: crypto.randomUUID(), reason, verdict: "SUPPORTED" }] }),
     ).toThrow();
     const traces: number[] = [];
     const result = await learnExperience(input, {
       repository: memoryRepository(lib(e)),
-      reviewer: async () => review,
+      reviewer: async () => ({ ...review, proposals: [example(), { ...example(), tags: ["INVALID_TAG"] }] }),
       curator: async (messages) => {
         expect(JSON.stringify(messages)).not.toContain("private-0");
         return { operations: [] };
       },
-      hooks: { onExperienceLearningTrace: (t) => traces.push(t.seat) },
+      hooks: { onExperienceLearningTrace: (t) => {
+        if (t.seat >= 0) expect(t).toMatchObject({
+          rejected: 1, issue: { code: "INVALID_ENUM", path: "$.proposals[1].tags[0]" },
+        });
+        traces.push(t.seat);
+      } },
     });
     expect(result.status).toBe("complete");
     expect(traces).toHaveLength(6);

@@ -54,7 +54,7 @@ test.beforeAll(async () => {
         const value={category:"MERLIN",title:"识别换队理由",content:"换队前先核对发言和票型，再用公开理由表达质疑。",actions:["VOTE"],tags:[],situation:""};
         const output=!data?{reasoning:"ok",approve:true,usedExperienceIds:reference ? [reference] : [],content:"ok",team:[1,2],statement:"ok",success:true,targetId:1}:
           data.findings || data.publicReplay ?{operations:[{op:"ADD",value,reason:"减小暴露风险"}]}:
-          {analysis:"仅供本人复盘",feedback:[],proposals:data.role==="MERLIN"?[value]:[]};
+          {analysis:"仅供本人复盘",feedback:[],proposals:data.role==="MERLIN"?[value,{...value,tags:["INVALID_TAG"]}]:[]};
         reply({choices:[{message:{content:JSON.stringify(output)}}],usage:{prompt_tokens:80,completion_tokens:20}});return;
       }
       if (url.pathname === "/auth/v1/token") { reply({ access_token: token(), refresh_token: "test-refresh-token", token_type: "bearer", expires_in: 3600, user: testUser }); return; }
@@ -429,6 +429,9 @@ test("platform learns after close, another Merlin cites the locked strategy and 
   const history = await context.newPage();
   await history.goto("/reviews/" + id);
   await expect(history.getByText("新增 · 识别换队理由")).toBeVisible();
+  await expect(history.getByText(/已忽略 1 条不合规的建议或评价.*模型使用了不支持的选项/)).toBeVisible();
+  await expect(history.getByText("$.proposals[1].tags[0]")).toBeVisible();
+  await expect(history.getByText("步骤未完成")).toHaveCount(0);
   await history.getByRole("button", { name: "锁定经验" }).click();
   await expect.poll(async () => (await status()).summary.changes[0].current.locked).toBe(true);
   const entryId = (await status()).summary.changes[0].id;

@@ -188,6 +188,9 @@ export interface DecisionRecord {
 }
 
 export interface OrchestratorHooks {
+  /** Observes prepared turns even if another seat fails before the batch commits. */
+  onDecisionPrepared?: (record: Pick<DecisionRecord, "playerId" | "kind" | "auto" | "rescued" | "latencyMs"> &
+    { fallback: boolean }) => void;
   onExperienceTrace?: (trace: ExperienceTrace & {playerId:PlayerId; kind:AiDecisionKind})=>void;
   onHistoryTrace?: (trace: HistoryTrace) => void;
   onMemoryTrace?: (trace: MemoryTrace & { playerId: PlayerId; decisionKind: AiDecisionKind }) => void;
@@ -549,6 +552,10 @@ export async function runGame(options: RunGameOptions): Promise<GameState> {
         const turn = await takeTurn(currentBatch.base, playerId, {
           ...options, rng: turnRng, client: options.clientForTurn?.(turnRng) ?? options.client,
         }, harnesses?.[playerId], memory && ((view, verbatim) => memory.read(playerId, view, PROMPT_COPY[locale], verbatim)));
+        if (turn.record && hooks?.onDecisionPrepared) {
+          const { playerId, kind, auto, rescued, latencyMs, result } = turn.record;
+          hooks.onDecisionPrepared({ playerId, kind, auto, rescued, latencyMs, fallback: result.fallback });
+        }
         if (!accepting || signal?.aborted) trace(turn.record, true);
         signal?.throwIfAborted();
         if (!accepting) return;

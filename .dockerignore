@@ -1,4 +1,7 @@
 .git
+lab
+lab-data
+docs/lab
 .next
 node_modules
 .pnpm-store

@@ -1,0 +1,94 @@
+.xp {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.xp .panel,
+.xpEditor,
+.xpTemplate[open] {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+.xp .row,
+.xp .bar {
+  gap: 10px;
+}
+.xpGrid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr));
+}
+.xpItem {
+  border-top: 1px solid #dce3ef;
+  padding: 16px 0;
+  display: grid;
+  gap: 10px;
+}
+.xpItem p,
+.xp h1,
+.xp h2 {
+  margin: 0;
+}
+.xp summary,
+.xpTemplate summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding: 6px 0;
+}
+.xp code,
+.xp pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.xp progress {
+  width: 100%;
+  height: 10px;
+  accent-color: #166956;
+}
+.xpEditor,
+.xpTemplate[open],
+.xpReview {
+  padding: 14px;
+  background: #f6f9fd;
+  border: 1px solid #d8e4f3;
+  border-radius: 10px;
+}
+.xpEditor legend {
+  font-size: 0.85rem;
+  color: #445575;
+}
+.xpEditor fieldset {
+  border: 0;
+  padding: 0;
+}
+.xp textarea {
+  width: 100%;
+  border: 1px solid #c4d1df;
+  border-radius: 6px;
+  padding: 9px;
+  font: inherit;
+}
+.xpTemplate,
+.xpSummary {
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.xpSummary a {
+  margin-right: 6px;
+}
+.xpSummary meter {
+  width: 100%;
+  height: 16px;
+  accent-color: #166956;
+}
+.xp .warning,
+.xpSummary .warning {
+  color: #915010;
+}
+.xp .field {
+  min-width: 0;
+}
+aside nav {
+  overflow-y: auto;
+}

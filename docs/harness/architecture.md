@@ -4,6 +4,8 @@
 
 ## 正式产品与研究实验
 
+本地实验入口、依赖隔离和批量运行见 [Lab 架构](../lab/architecture.md) 与[运行指南](../lab/running-experiments.md)。
+
 | 入口 | 在哪里选择 Harness | 选择何时生效 |
 | --- | --- | --- |
 | 正式网页 | [production.ts](../../src/lib/ai/harness/production.ts) 随发布提交固定一个版本，当前为 `reflective-experience-v1` | 所有新局使用该版本。恢复旧局时读取存档中的历史、记忆和经验配置 |
@@ -11,15 +13,25 @@
 
 两条路径共用引擎、视图投影、决策编排和合法性校验。实验可以引用产品能力，产品构建和运行不依赖实验脚本、凭据或结果。网页没有 Harness 切换选项。正式选择约束网页建局，`/api/ai` 仍按请求协议校验，未强制所有请求匹配发布版本。发布与回滚见[部署说明](../deploy-vercel-supabase.md#harness-releases)。
 
+启用登录的 Vercel 生产构建会先[检查数据库兼容性](../../scripts/check-deployment.mjs)。检查通过随机 UUID 读取 v5 对局与经验接口，核对快照表访问权限和定时任务密钥是否已配置。检查不创建对局，不使用玩家账号。定时任务的实际运行状态单独验收。
+
 ### 未来如何分配版本和模型
 
 - **Harness 版本**说明 Agent 如何获取上下文、更新认知和作出决策。确定第二套完整设计后，再在 `versions.ts` 集中定义稳定 ID、设计目标和完整配置。正式入口只引用选中的版本。出现不同推理步骤时再扩展决策流程。
 - **模型配置**决定 Provider、模型、调用参数与推理预算，独立于 Harness。同一个版本可以搭配不同的兼容模型。密钥由调用环境管理。
-- **座位分配**由未来的独立实验驱动完成。发牌后，只有可信驱动根据实际阵营或指定座位生成本局分配表，固定每个 AI 的 Harness 版本与模型。阵营交换时重新建局，保持角色和座位不变。
+- **座位分配**由独立实验驱动完成。发牌后，只有可信驱动根据实际阵营生成本局分配表，固定每个 AI 的 Harness 版本与模型。阵营交换时重新建局，保持角色和座位不变。
 
-现有 `harnessByPlayer` 可承载逐座位配置。未来可在 [AiClient](../../src/lib/ai/decision.ts) 外层按 `req.view.selfId` 分发到相应的模型客户端。引擎无需了解实验分组，模型请求只携带本人获准的视图、记忆和决策所需内容。整桌分配表与用于分组的隐藏身份留在驱动层。
+Lab 使用 `harnessByPlayer` 和 `clientForTurn`，在 [AiClient](../../src/lib/ai/decision.ts) 外层按 `req.view.selfId` 分发到相应的模型客户端。整桌分配表与用于分组的隐藏身份留在驱动层。可选的 `onDecisionPrepared` 只观察已准备动作的座位、种类、自动动作、兜底、救援和耗时。批次仍可能因其他座位失败而中止。已提交动作需用 `onDecision` 及随后成功的 `onState` 确认。产品默认不注册新钩子。
+
+## Prompt 段落与实验入口
+
+`buildPromptParts` 返回稳定的具名段落，`joinPrompt` 保留原顺序、空段规则和双换行。`buildPrompt(req)` 仍为默认入口。独立客户端可通过受信的 `renderPrompt` 函数指定本次文本。HTTP 请求和正式 Harness 不接受 Lab 实验参数，产品无分词依赖。
+
+[Lab 动作策略](../lab/token-analysis.md)只在原 History 已选记录内进一步限制原文、摘录与行数。被预算排除的记录不会回填。最终可见集同时用于点名、私人发言遮蔽与反思反馈核对。Lab 在结果返回编排器前移除缺少可见证据的预测反馈。模型输出和动作继续通过共享校验。
 
 ## 一次决策怎样完成
+
+Lab 的远程适配器可注册 `onPayloadParsed(attemptIndex, status)`，仅接收从 0 开始的请求序号与动作解析枚举。回调发生在动作载荷校验后、可选增量校验前。网络失败和响应包结构错误不触发此回调。产品不注册回调，决策、重试和动作合法性逻辑保持原样。详见 [Lab 数据契约](../lab/data-model.md)。
 
 1. [产品驱动](../../src/store/game.ts) 持有对局、随机流、暂停和存档状态，选择 Mock 或 Remote 客户端。新局按 `PRODUCTION_HARNESS` 固定各座位[公开历史](./history.md)和记忆配置，分别使用 `hybrid` 和 `reflective_hybrid`。登录账号的 Remote 局还会冻结本局的经验库。
 2. [Orchestrator](../../src/lib/ai/orchestrator.ts) 在 `runGame` 开始时固定显式配置。引擎提供待行动座位、合法动作和各自的 `PlayerView`。并发玩家基于同一批次的初始状态做决定，看不到未结算票型。只有一个可枚举合法动作时仍自动提交。

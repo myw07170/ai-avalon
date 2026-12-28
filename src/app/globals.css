@@ -1,4 +1,7 @@
 @import "tailwindcss";
+@source not "../../lab";
+@source not "../../lab-data";
+@source not "../../docs/lab";
 
 /* Keep variables at runtime: the display font and tracking follow the locale. */
 @theme {
